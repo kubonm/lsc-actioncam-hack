@@ -103,4 +103,12 @@ Based on [tasarren/lsc-tuya-toolkit](https://github.com/tasarren/lsc-tuya-toolki
 from there) and through it on [guino/LSCOutdoor1080P](https://github.com/guino/LSCOutdoor1080P).
 Recovery notes also use [berobloom/LSC-1080p-Anyka-Decloud](https://github.com/berobloom/LSC-1080p-Anyka-Decloud).
 
-Not affiliated with LSC, Action, Tuya or Anyka. No license has been chosen yet.
+Not affiliated with LSC, Action, Tuya or Anyka.
+
+## License
+
+Everything we wrote is in the public domain ([Unlicense](LICENSE)): do whatever you want with it.
+
+We can only give away what is ours. Not covered are the scripts in `sd/new/` that come from tasarren/lsc-tuya-toolkit,
+which states no license, and the camera manufacturer's software: the images on the Releases page, the settings files in
+`sd/new/custom/configs/` and the quoted lines in `build/patches/`.
