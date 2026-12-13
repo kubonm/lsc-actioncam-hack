@@ -40,8 +40,9 @@ network={
 WPA
 fi
 sed -i '/^has_config_wifi/s/= 0/= 1/' /etc/config/_ht_sw_settings.ini 2>/dev/null
-[ -n "$WIFI_SSID" ] && sed -i "s/^wifi_ssid .*/wifi_ssid                      = $WIFI_SSID/" /etc/config/_ht_sw_settings.ini 2>/dev/null
-[ -n "$WIFI_PASS" ] && sed -i "s/^wifi_pwd .*/wifi_pwd                       = $WIFI_PASS/" /etc/config/_ht_sw_settings.ini 2>/dev/null
+esc() { printf '%s' "$1" | sed 's/[\\/&]/\\&/g'; }   # for the right side of s///
+[ -n "$WIFI_SSID" ] && sed -i "s/^wifi_ssid .*/wifi_ssid                      = $(esc "$WIFI_SSID")/" /etc/config/_ht_sw_settings.ini 2>/dev/null
+[ -n "$WIFI_PASS" ] && sed -i "s/^wifi_pwd .*/wifi_pwd                       = $(esc "$WIFI_PASS")/" /etc/config/_ht_sw_settings.ini 2>/dev/null
 
 # WiFi LOCK: keep wlan0 on the configured SSID only; never let the native scan
 # logic drift onto an open/foreign AP (e.g. an open "free" network). If it ever
@@ -50,12 +51,15 @@ if [ -n "$WIFI_SSID" ]; then
 (
   sleep 30
   while true; do
+    [ -f /tmp/wifi_changing ] && { sleep 5; continue; }   # wifi_change.sh is trying another network
+    eval "$(grep -E '^WIFI_(SSID|PASS)=' "$CFG")"         # it may have been changed in the WebUI
     ST=`wpa_cli -iwlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p'`
     CUR=`wpa_cli -iwlan0 status 2>/dev/null | sed -n 's/^ssid=//p'`
     if [ "$ST" = "COMPLETED" ] && [ "$CUR" = "$WIFI_SSID" ]; then
       sleep 30; continue
     fi
-    [ -x /usr/sbin/station_connect.sh ] && /usr/sbin/station_connect.sh 3 "$WIFI_SSID" "$WIFI_PASS" >/dev/null 2>&1
+    if [ -n "$WIFI_PASS" ]; then /usr/sbin/station_connect.sh 3 "$WIFI_SSID" "$WIFI_PASS"
+    else /usr/sbin/station_connect.sh 1 "$WIFI_SSID"; fi >/dev/null 2>&1
     sleep 20
   done
 ) &
@@ -113,11 +117,9 @@ echo 69 > /sys/class/gpio/export 2>/dev/null
 echo out > /sys/class/gpio/gpio69/direction 2>/dev/null
 echo 1 > /sys/class/gpio/gpio69/value 2>/dev/null
 
-# WebUI: ALWAYS refresh /etc/config/www from the baked UI so a firmware update
-# brings the new web interface too (camweb serves /etc/config/www).
-if [ -f /usr/local/www/index.html ]; then
-  mkdir -p /etc/config/www; cp -f /usr/local/www/index.html /etc/config/www/index.html
-fi
+# WebUI: camweb serves /usr/local/www directly (/tmp/www first, for development). Older
+# firmware copied it to /etc/config at every boot, which wore the flash and took a fifth of it.
+[ -d /etc/config/www ] && rm -rf /etc/config/www
 
 # Network: DHCP by default, static only if STATIC_IP set. DNS fallback if none.
 (
@@ -237,11 +239,8 @@ fi
 # Motion detection + recording is handled by the hook (frame-diff + native_sd_record).
 # (shell motionrec.sh retired - hook does it in-process)
 
-# mDNS responder (hostname.local) - on unless MDNS_ENABLE=0
-if [ "$MDNS_ENABLE" != "0" ]; then pgrep -f /usr/local/mdnsd >/dev/null || ( /usr/local/mdnsd wlan0 ) & fi
-
-# ONVIF device service (if enabled)
-if [ "$ONVIF_ENABLE" = "1" ]; then pgrep -f /usr/local/onvifd >/dev/null || ( /usr/local/onvifd wlan0 ) & fi
+# mDNS, ONVIF, MQTT, telnet on/off
+sh /usr/local/services.sh &
 
 # Factory button handler (short=chime, long=reboot; override via /etc/config/btn_*.sh)
 pgrep -f /usr/local/buttond >/dev/null || ( /usr/local/buttond ) &
@@ -340,12 +339,6 @@ guarded_reboot() {
     sleep 20
   done
 ) &
-
-# MQTT publisher (only if a broker is configured)
-if [ -n "$MQTT_BROKER" ]; then
-  export MQTT_BROKER MQTT_PORT MQTT_TOPIC MQTT_USER MQTT_PASS
-  pgrep -f /usr/local/mqttpub >/dev/null || ( /usr/local/mqttpub ) &
-fi
 
 
 # 8. NTP cas sync (na pozadi, raz po boote)

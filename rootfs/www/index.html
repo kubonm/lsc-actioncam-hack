@@ -2,437 +2,651 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>LSC Cam · Control</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+<title>LSC Camera</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6feb'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='white' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='3' fill='white'/%3E%3C/svg%3E">
+<script>try{const t=localStorage.getItem('theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(e){}</script>
 <style>
 :root{
-  --bg:#060910; --bg2:#0b1220; --card:#0f1826; --card2:#15202f; --card3:#1b2a3d;
-  --line:#20304a; --line2:#2b3e5c; --txt:#eef3fb; --mut:#8ea2c2; --dim:#5a6c8c;
-  --acc:#38bdf8; --acc2:#7dd3fc; --acc-g:linear-gradient(135deg,#38bdf8,#6366f1);
-  --ok:#34d399; --warn:#fbbf24; --bad:#fb7185;
-  --sh:0 16px 40px -14px rgba(0,0,0,.6); --sh2:0 2px 10px rgba(0,0,0,.35);
-  --r:20px; --r2:14px; --glass:rgba(10,16,26,.55);
+  color-scheme:light;
+  --bg:#f4f5f7; --card:#ffffff; --sunk:#f1f3f6; --line:#e1e4e9; --line2:#cdd2da;
+  --txt:#171a1f; --mut:#5d6573; --acc:#1f6feb; --acc-txt:#ffffff; --acc-soft:#e6effd;
+  --ok:#1a7f4b; --warn:#9a6200; --bad:#cf222e; --bad-soft:#fdebec;
+  --sh:0 1px 2px rgba(20,25,35,.06),0 4px 16px rgba(20,25,35,.05); --r:14px;
 }
-:root:not([data-theme="light"]) @media(prefers-color-scheme:light){}
-:root[data-theme="light"]{
-  --bg:#eef2f9; --bg2:#e7edf7; --card:#ffffff; --card2:#f4f8fd; --card3:#eaf1fb;
-  --line:#e2e9f4; --line2:#d3ddee; --txt:#101a2e; --mut:#566884; --dim:#90a0ba;
-  --glass:rgba(255,255,255,.6);
-  --sh:0 16px 40px -16px rgba(40,65,120,.25); --sh2:0 2px 8px rgba(40,65,120,.09);
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){
+  color-scheme:dark;
+  --bg:#0f1216; --card:#181c22; --sunk:#12161b; --line:#282e37; --line2:#3b434f;
+  --txt:#e8ebef; --mut:#9aa3b1; --acc:#5c9dff; --acc-txt:#08111f; --acc-soft:#1b2a41;
+  --ok:#4cc38a; --warn:#e2a336; --bad:#ff7b81; --bad-soft:#3a1d21; --sh:none;
+}}
+:root[data-theme=dark]{
+  color-scheme:dark;
+  --bg:#0f1216; --card:#181c22; --sunk:#12161b; --line:#282e37; --line2:#3b434f;
+  --txt:#e8ebef; --mut:#9aa3b1; --acc:#5c9dff; --acc-txt:#08111f; --acc-soft:#1b2a41;
+  --ok:#4cc38a; --warn:#e2a336; --bad:#ff7b81; --bad-soft:#3a1d21; --sh:none;
 }
 *{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
-body{font-family:"Inter",-apple-system,"Segoe UI",Roboto,system-ui,sans-serif;color:var(--txt);min-height:100vh;
-  background:radial-gradient(1200px 560px at 88% -10%,rgba(56,189,248,.14),transparent 55%),
-             radial-gradient(900px 520px at -8% 112%,rgba(99,102,241,.12),transparent 60%),var(--bg);
-  -webkit-font-smoothing:antialiased;padding:0 0 46px}
-.wrap{max-width:1160px;margin:0 auto;padding:16px 16px env(safe-area-inset-bottom)}
-header{display:flex;align-items:center;gap:13px;padding:8px 2px 20px;flex-wrap:wrap}
-.logo{width:46px;height:46px;border-radius:14px;background:var(--acc-g);display:grid;place-items:center;font-size:23px;box-shadow:var(--sh);flex:none}
-.htxt{min-width:0}
-.htxt b{font-size:19px;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
-.ver{font-size:11px;font-weight:600;color:var(--acc2);background:rgba(56,189,248,.13);border:1px solid rgba(56,189,248,.25);padding:2px 8px;border-radius:999px}
-.htxt small{display:block;color:var(--mut);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.spacer{flex:1}
-.chip{display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--mut);font-weight:500;background:var(--card);border:1px solid var(--line);padding:7px 12px;border-radius:999px;box-shadow:var(--sh2)}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--bad);transition:.3s}
-.dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(52,211,153,.18)}
-.clock{font-variant-numeric:tabular-nums;color:var(--mut);font-size:12px;text-align:right;line-height:1.25}
-.clock b{color:var(--txt);font-size:16px;display:block;font-weight:600}
-.iconbtn{width:40px;height:40px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--txt);cursor:pointer;font-size:17px;transition:.18s;box-shadow:var(--sh2)}
-.iconbtn:hover{border-color:var(--acc);transform:translateY(-1px)}
-.grid{display:grid;grid-template-columns:1.4fr 1fr;gap:18px;align-items:start}
-@media(max-width:880px){.grid{grid-template-columns:1fr}}
-.col{display:flex;flex-direction:column;gap:18px;min-width:0}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);overflow:hidden}
-.card>h2{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--mut);font-weight:700;padding:16px 18px 2px;display:flex;align-items:center;gap:8px}
-.card .body{padding:16px 18px 18px}
-/* hero live with overlay controls */
-.livecard{position:relative;border-radius:var(--r);overflow:hidden;background:#000;box-shadow:var(--sh);border:1px solid var(--line)}
-.live{position:relative;background:#000;aspect-ratio:16/9;display:grid;place-items:center}
-.live img{width:100%;height:100%;object-fit:contain;display:block}
-.badge{position:absolute;top:12px;background:var(--glass);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#fff;font-size:11px;font-weight:600;padding:5px 10px;border-radius:9px;display:flex;align-items:center;gap:6px;letter-spacing:.3px;z-index:3}
-.live .ov{left:12px}
-.live .mo{left:50%;transform:translateX(-50%);background:rgba(10,16,26,.6)}
-.live .ir{right:12px;background:rgba(10,16,26,.6)}
-.live .mo .dot{background:#8894ad}
-.live .mo.active{background:rgba(251,113,133,.92)}
-.live .mo.active .dot{background:#fff;animation:pulse 1s infinite}
-@keyframes pulse{50%{opacity:.35}}
-.liveov{position:absolute;left:0;right:0;bottom:0;padding:34px 12px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;
-  background:linear-gradient(to top,rgba(0,0,0,.72),transparent);z-index:3}
-.ovbtn{width:42px;height:42px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(10,16,26,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#fff;cursor:pointer;font-size:17px;transition:.15s;display:grid;place-items:center}
-.ovbtn:hover{background:var(--acc);border-color:var(--acc);transform:translateY(-1px)}
-.ovbtn.on{background:var(--acc);border-color:var(--acc)}
-.ovbtn.danger.on{background:var(--bad);border-color:var(--bad)}
-.ovspace{flex:1}
-.rtspbar{display:flex;align-items:center;gap:8px;padding:11px 14px;flex-wrap:wrap;border-top:1px solid var(--line);background:var(--card)}
-.rtspbar .lab{font-size:11px;font-weight:700;color:var(--dim);letter-spacing:.5px}
-.rtspbar code{flex:1;min-width:120px;color:var(--txt);font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--card2);border:1px solid var(--line);padding:5px 9px;border-radius:8px;word-break:break-all}
-/* stats */
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:11px}
-@media(max-width:480px){.stats{grid-template-columns:repeat(2,1fr)}}
-.stat{background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:13px}
-.stat .k{font-size:10.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.6px;font-weight:600;display:flex;align-items:center;gap:5px}
-.stat .v{font-size:21px;font-weight:700;margin-top:5px;letter-spacing:-.4px}
-.stat .v small{font-size:12px;color:var(--mut);font-weight:500}
-.stat .s2{font-size:11px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bar{height:5px;background:var(--line);border-radius:3px;margin-top:9px;overflow:hidden}
-.bar i{display:block;height:100%;width:0;background:var(--acc-g);border-radius:3px;transition:.5s}
-.bar i.good{background:linear-gradient(135deg,#34d399,#38bdf8)}.bar i.warn{background:linear-gradient(135deg,#fbbf24,#fb7185)}
-/* tabs */
-.tabs{display:flex;gap:5px;overflow-x:auto;padding:5px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;margin-bottom:16px;scrollbar-width:none}
-.tabs::-webkit-scrollbar{display:none}
-.tabs button{flex:0 0 auto;white-space:nowrap;border:0;background:transparent;color:var(--mut);padding:9px 14px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;transition:.15s}
-.tabs button:hover{color:var(--txt)}
-.tabs button.on{background:var(--card);color:var(--txt);box-shadow:var(--sh2)}
-.pane{display:none;animation:fade .28s ease}
-.pane.on{display:block}
-@keyframes fade{from{opacity:0;transform:translateY(5px)}}
-.row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid var(--line)}
+body{font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt);min-height:100vh;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:disabled{cursor:default;opacity:.5}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+svg.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+a{color:var(--acc)}
+code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px 24px}
+header{display:flex;align-items:center;gap:12px;padding:14px 0}
+header h1{font-size:18px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.conn{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--mut);white-space:nowrap}
+.conn::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--line2)}
+.conn.on::before{background:var(--ok)}
+.conn.off{color:var(--bad)}.conn.off::before{background:var(--bad)}
+.grow{flex:1}
+.clock{font-size:13px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+@media(min-width:1000px){
+  .grid{grid-template-columns:minmax(0,1.5fr) minmax(380px,1fr);gap:20px}
+  .left{position:sticky;top:16px}
+}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);min-width:0}
+.left{display:grid;gap:16px;min-width:0}
+
+/* live */
+.view{position:relative;aspect-ratio:16/9;background:#000;border-radius:var(--r) var(--r) 0 0;overflow:hidden}
+.view img{width:100%;height:100%;object-fit:contain;display:block}
+.tags{position:absolute;right:10px;top:10px;display:flex;gap:6px;flex-wrap:wrap;flex-direction:row-reverse}
+.tag{display:inline-flex;align-items:center;gap:6px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;font-weight:600;padding:4px 9px;border-radius:7px}
+.tag.red{background:#cf222e}
+.tag.red::before{content:"";width:7px;height:7px;border-radius:50%;background:#fff;animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.3}}
+.tools{display:flex;gap:6px;padding:10px 12px;align-items:center}
+.tool{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:42px;min-width:42px;padding:0 11px;border:1px solid transparent;border-radius:10px;background:transparent;font-size:14px;font-weight:550;white-space:nowrap}
+.tool:hover{background:var(--sunk)}
+.tool.on{background:var(--acc-soft);color:var(--acc)}
+.tool.rec{background:var(--bad);color:#fff}
+.tool.main{background:var(--acc);color:var(--acc-txt);padding:0 15px}
+.tool.main:hover{filter:brightness(1.07)}
+@media(max-width:560px){.tools{justify-content:space-between}.tool span{display:none}.tool.main span{display:inline}}
+.addr{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:8px 8px 8px 14px;font-size:13px;color:var(--mut)}
+.addr code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--txt)}
+
+/* numbers */
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));padding:4px 0}
+.fact{padding:12px 16px;min-width:0}
+.fact dt{font-size:12.5px;color:var(--mut)}
+.fact dd{font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.fact small{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* sections */
+nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding:6px;border-bottom:1px solid var(--line)}
+nav button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 2px 7px;border:0;border-radius:9px;background:transparent;color:var(--mut);font-size:12px;font-weight:550;min-width:0}
+nav button:hover{color:var(--txt);background:var(--sunk)}
+nav button[aria-selected=true]{color:var(--acc);background:var(--acc-soft)}
+.pane{padding:4px 18px 18px}
+@media(max-width:700px){
+  nav{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border:0;border-top:1px solid var(--line);padding:5px 6px calc(5px + env(safe-area-inset-bottom))}
+  nav button{font-size:11px}
+  .wrap{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  .clock{display:none}
+  .facts{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .fact{padding:9px 6px 9px 14px}.fact dd{font-size:15px}
+}
+h2{font-size:13px;font-weight:600;color:var(--mut);margin:20px 0 4px}
+.pane>h2:first-child{margin-top:14px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--line)}
 .row:last-child{border-bottom:0}
-.lbl{min-width:0}
-.lbl b{font-size:14px;display:block;font-weight:600}
-.lbl span{font-size:12px;color:var(--mut);display:block;margin-top:1px;line-height:1.35}
-.sw{position:relative;width:48px;height:27px;flex:none}
-.sw input{opacity:0;width:0;height:0}
-.sw i{position:absolute;inset:0;background:var(--line2);border-radius:999px;cursor:pointer;transition:.22s}
-.sw i:before{content:"";position:absolute;width:21px;height:21px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.22s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.row>div:first-child,.row>label:first-child{min-width:0}
+.row b{font-weight:550;display:block}
+.row small,.note{font-size:13px;color:var(--mut)}
+.row small{display:block}
+.note{padding:8px 0}
+.inline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.form{display:grid;gap:10px;padding:10px 0}
+.form label{display:grid;gap:4px;font-size:13px;color:var(--mut)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+input[type=text],input[type=password],input[type=number],select{width:100%;height:40px;padding:0 11px;background:var(--sunk);border:1px solid var(--line2);border-radius:9px;color:var(--txt);min-width:0}
+select{width:auto;max-width:100%;padding-right:6px}
+input[aria-invalid=true]{border-color:var(--bad)}
+input[type=range]{width:min(190px,42vw);accent-color:var(--acc);height:32px}
+output{min-width:28px;text-align:right;font-variant-numeric:tabular-nums;font-size:14px}
+.sw{position:relative;display:inline-block;width:46px;height:27px;flex:none}
+.sw input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;border-radius:99px;background:var(--line2);transition:background .15s}
+.sw i::after{content:"";position:absolute;left:3px;top:3px;width:21px;height:21px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}
 .sw input:checked+i{background:var(--acc)}
-.sw input:checked+i:before{transform:translateX(21px)}
-select,input[type=text],input[type=password],input[type=number]{background:var(--card2);border:1px solid var(--line2);color:var(--txt);padding:10px 12px;border-radius:11px;font-size:14px;min-width:110px;transition:.15s;font-family:inherit}
-select:focus,input:focus{outline:0;border-color:var(--acc);box-shadow:0 0 0 3px rgba(56,189,248,.15)}
-input[type=file]{font-size:12.5px;color:var(--mut)}
-input[type=range]{accent-color:var(--acc);width:148px}
-.rng{display:flex;align-items:center;gap:11px}
-.rng b{min-width:30px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
-.btn{border:0;background:var(--acc);color:#04121d;padding:11px 17px;border-radius:12px;font-size:14px;font-weight:700;cursor:pointer;transition:.15s;font-family:inherit}
-.btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
-.btn.ghost{background:var(--card2);color:var(--txt);border:1px solid var(--line2);font-weight:600}
-.btn.ghost:hover{border-color:var(--acc);filter:none}
-.btn.danger{background:var(--bad);color:#2a0810}
-.btn.sm{padding:8px 13px;font-size:13px}
-.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:17px}
-.muted{color:var(--mut);font-size:13px}
-.sublabel{text-transform:uppercase;letter-spacing:.7px;font-size:11px;font-weight:700;color:var(--dim)}
-.term{background:#04070d;border:1px solid var(--line);border-radius:12px;padding:13px;font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:#8fe6b4;min-height:110px;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin-top:10px}
-.flex{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.sdline{display:flex;justify-content:space-between;font-size:13px;padding:7px 0;color:var(--mut)}
-.sdline b{color:var(--txt);font-weight:600}
-.rec{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;background:var(--card2);border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
-.rec .nm{font-size:13px;font-weight:600;word-break:break-all}
-.rec .mt{font-size:11px;color:var(--mut);margin-top:1px}
-a.dl{color:var(--acc);text-decoration:none;font-size:15px;font-weight:600;white-space:nowrap}
-.evt{display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--card2);border:1px solid var(--line);border-radius:11px;margin-bottom:7px;font-size:13px}
-.evt .ei{width:26px;height:26px;border-radius:8px;background:rgba(251,113,133,.16);color:var(--bad);display:grid;place-items:center;flex:none;font-size:13px}
-.evt .et{font-variant-numeric:tabular-nums;color:var(--txt);font-weight:600}
-.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:5px 11px;border-radius:999px;border:1px solid var(--line2);background:var(--card2);color:var(--mut)}
-.pill.ok{color:var(--ok);border-color:rgba(52,211,153,.4);background:rgba(52,211,153,.1)}
-.pill.off{color:var(--dim)}
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(90px);background:var(--card);border:1px solid var(--line2);color:var(--txt);padding:13px 19px;border-radius:13px;box-shadow:var(--sh);font-size:14px;font-weight:500;opacity:0;transition:.32s cubic-bezier(.2,.8,.2,1);z-index:99;max-width:92vw}
-.toast.show{transform:translateX(-50%) translateY(0);opacity:1}
-.toast.err{border-color:var(--bad)}.toast.ok{border-color:var(--ok)}
-.foot{text-align:center;color:var(--dim);font-size:12px;padding:26px 16px 6px}
-.foot a{color:var(--mut);text-decoration:none}
-#clipPlayer{width:100%;border-radius:12px;margin-bottom:10px;background:#000;max-height:260px}
-.logbox{background:#04070d;border:1px solid var(--line);border-radius:12px;padding:12px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#9fb3d8;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin-top:10px}
+.sw input:checked+i::after{transform:translateX(19px)}
+.sw input:focus-visible+i{outline:2px solid var(--acc);outline-offset:2px}
+.sw input:disabled+i{opacity:.5}
+.seg{display:inline-flex;background:var(--sunk);border:1px solid var(--line);border-radius:10px;padding:3px;flex:none}
+.seg button{border:0;background:transparent;color:var(--mut);height:32px;padding:0 12px;border-radius:7px;font-size:14px;font-weight:550}
+.seg button[aria-pressed=true]{background:var(--acc-soft);color:var(--acc)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:38px;padding:0 14px;border-radius:9px;border:1px solid var(--line2);background:var(--card);font-size:14px;font-weight:550;white-space:nowrap;text-decoration:none;color:var(--txt);flex:none}
+.btn:hover:not(:disabled){background:var(--sunk)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-txt)}
+.btn.pri:hover:not(:disabled){background:var(--acc);filter:brightness(1.07)}
+.btn.bad{color:var(--bad)}
+.btn.bad.pri{background:var(--bad);border-color:var(--bad);color:#fff}
+:root[data-theme=dark] .btn.bad.pri{color:#1a0507}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .btn.bad.pri{color:#1a0507}}
+.btn.ico{width:38px;padding:0;border-color:transparent;background:transparent}
+.btn.ico:hover{background:var(--sunk)}
+.state{font-size:13px;font-weight:600;color:var(--mut)}
+.state.ok{color:var(--ok)}.state.bad{color:var(--bad)}.state.warn{color:var(--warn)}
+.list{border:1px solid var(--line);border-radius:11px;overflow:auto;overscroll-behavior:contain;max-height:min(56vh,520px);margin-top:8px}
+.item{display:flex;align-items:center;gap:8px;width:100%;padding:8px 6px 8px 13px;border:0;border-bottom:1px solid var(--line);background:transparent;text-align:left}
+.item:last-child{border-bottom:0}
+button.item:hover{background:var(--sunk)}
+.item>div{flex:1;min-width:0}
+.item b{font-weight:550;font-variant-numeric:tabular-nums;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item small{color:var(--mut);font-size:13px}
+.empty{padding:22px 14px;text-align:center;color:var(--mut);font-size:14px}
+progress{width:100%;height:8px;accent-color:var(--acc)}
+pre{background:#0b0e12;color:#cdd6e2;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:12.5px;max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-word;margin-top:8px}
+
+dialog{margin:auto;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--txt);padding:20px;width:min(440px,calc(100vw - 32px));box-shadow:0 20px 60px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(5,8,12,.55)}
+dialog h3{font-size:17px;font-weight:650;margin-bottom:8px}
+dialog p{color:var(--mut);white-space:pre-line;overflow-wrap:anywhere}
+dialog .end{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+dialog.wide{width:min(960px,calc(100vw - 24px));padding:12px}
+dialog.wide .top{display:flex;align-items:center;gap:6px;margin-bottom:10px}
+dialog.wide .top b{flex:1;padding-left:6px;font-variant-numeric:tabular-nums}
+video{width:100%;max-height:72vh;background:#000;border-radius:10px;display:block}
+#toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);background:var(--txt);color:var(--bg);padding:11px 17px;border-radius:11px;font-size:14px;font-weight:550;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:calc(100vw - 32px);text-align:center}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast.bad{background:var(--bad);color:#fff}
+@media(max-width:700px){#toast{bottom:calc(84px + env(safe-area-inset-bottom))}}
+footer{display:flex;justify-content:center;align-items:center;gap:6px 16px;flex-wrap:wrap;color:var(--mut);font-size:13px;padding:26px 0 4px;text-align:center}
+footer a{color:inherit;display:inline-flex;align-items:center;gap:5px}
+footer svg{width:16px;height:16px;fill:currentColor}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
+<svg hidden>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-motion" viewBox="0 0 24 24"><circle cx="13" cy="4.5" r="1.8"/><path d="M5 11l4-3 4 1.5 1.5 3.5 4 1M13 9.500l-2.500 5 3.500 2.500V22M10.500 14.500L8.500 18H4.500"/></symbol>
+  <symbol id="i-clips" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.500v5l4.500-2.500z"/></symbol>
+  <symbol id="i-net" viewBox="0 0 24 24"><path d="M3 9.500a13 13 0 0 1 18 0M6 13a8.500 8.500 0 0 1 12 0M9 16.300a4.300 4.300 0 0 1 6 0"/><circle cx="12" cy="19.500" r=".6"/></symbol>
+  <symbol id="i-svc" viewBox="0 0 24 24"><rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><path d="M16.800 13.500v6.500M13.500 16.800h6.500"/></symbol>
+  <symbol id="i-sys" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h3M12 17h8"/><circle cx="15.500" cy="7" r="2.300"/><circle cx="9.500" cy="17" r="2.300"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.500v13l10.500-6.500z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14"/></symbol>
+  <symbol id="i-sd" viewBox="0 0 24 24"><path d="M7 3h8l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM10 6.500v3M13 6.500v3"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 20.500a2.200 2.200 0 0 0 4 0"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-del" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.500h6V7M6.500 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M14.500 6l-6 6 6 6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9.500 6l6 6-6 6"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+  <symbol id="i-light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M18.400 5.600L17 7M7 17l-1.400 1.400"/></symbol>
+  <symbol id="i-dark" viewBox="0 0 24 24"><path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 16 16"><path d="M8 0C3.580 0 0 3.580 0 8c0 3.540 2.290 6.530 5.470 7.590.4.070.55-.17.55-.38 0-.19-.010-.82-.010-1.490-2.010.37-2.530-.49-2.690-.94-.090-.23-.48-.94-.82-1.130-.28-.15-.68-.52-.010-.53.63-.010 1.080.58 1.230.82.72 1.210 1.870.87 2.330.66.070-.52.28-.87.51-1.070-1.780-.2-3.640-.89-3.640-3.950 0-.87.31-1.590.82-2.150-.080-.2-.36-1.020.080-2.120 0 0 .67-.21 2.200.82.64-.18 1.320-.27 2-.27s1.360.090 2 .27c1.530-1.040 2.200-.82 2.200-.82.44 1.100.16 1.920.080 2.120.51.56.82 1.270.82 2.150 0 3.070-1.870 3.750-3.650 3.950.29.25.54.73.54 1.480 0 1.070-.010 1.930-.010 2.200 0 .21.15.46.55.38A8.010 8.010 0 0 0 16 8c0-4.420-3.580-8-8-8z"/></symbol>
+</svg>
+
 <div class="wrap">
   <header>
-    <div class="logo">📷</div>
-    <div class="htxt">
-      <b><span id="hHost">LSC Camera</span></b>
-      <small id="hSub">firmware …</small>
-    </div>
-    <div class="spacer"></div>
-    <div class="chip"><span class="dot" id="connDot"></span><span id="connTxt">connecting…</span></div>
-    <div class="clock"><b id="clkTime">--:--</b><span id="clkDate">—</span></div>
-    <button class="iconbtn" id="themeBtn" title="Theme">🌙</button>
+    <h1 id="host">LSC Camera</h1>
+    <span class="conn" id="conn">connecting</span>
+    <span class="grow"></span>
+    <span class="clock" id="clock"></span>
+    <button class="btn ico" id="theme" aria-label="Theme"><svg class="i"><use href="#i-auto"/></svg></button>
   </header>
 
   <div class="grid">
-    <div class="col">
-      <div class="livecard">
-        <div class="live">
-          <img id="live" src="/snapshot.jpg" alt="live">
-          <div class="badge ov" id="liveRes">1080p · H.264</div>
-          <div class="badge mo" id="moBadge"><span class="dot"></span><span>no motion</span></div>
-          <div class="liveov">
-            <button class="ovbtn" id="liveBtn" onclick="toggleLive()" title="Live stream (MJPEG)">▶</button>
-            <button class="ovbtn" onclick="snap()" title="Refresh snapshot">⟳</button>
-            <button class="ovbtn" onclick="saveFrame()" title="Download frame">⬇</button>
-            <button class="ovbtn" onclick="snapToSd()" title="Save snapshot to SD">📷</button>
-            <div class="ovspace"></div>
-            <button class="ovbtn" id="talkBtn" onclick="toggleTalk()" title="Two-way talk (needs mic)">🎤</button>
-            <button class="ovbtn" onclick="chime()" title="Play chime">🔔</button>
-            <button class="ovbtn" onclick="fullLive()" title="Fullscreen">⛶</button>
+    <div class="left">
+      <section class="card" aria-label="Live picture">
+        <div class="view" id="view">
+          <img id="live" src="/snapshot.jpg" alt="Camera picture">
+          <div class="tags">
+            <span class="tag" id="tMode">Still, every 2.5 s</span>
+            <span class="tag red" id="tRec" hidden>Recording</span>
+            <span class="tag" id="tMotion" hidden>Motion</span>
           </div>
         </div>
-        <div class="rtspbar"><span class="lab">RTSP</span><code id="rtsp">rtsp://…:554/main_ch</code>
-          <button class="btn ghost sm" onclick="copyRtsp()">Copy</button>
-          <button class="btn ghost sm" onclick="testMotion()">🎯 Test</button>
+        <div class="tools">
+          <button class="tool main" id="bLive"><svg class="i"><use href="#i-play"/></svg><span>Live</span></button>
+          <button class="tool" id="bTalk" title="Talk through the camera"><svg class="i"><use href="#i-mic"/></svg><span>Talk</span></button>
+          <button class="tool" id="bChime" title="Play the chime"><svg class="i"><use href="#i-bell"/></svg><span>Chime</span></button>
+          <span class="grow"></span>
+          <button class="tool" id="bSd" title="Save the picture to the SD card" aria-label="Save the picture to the SD card"><svg class="i"><use href="#i-sd"/></svg></button>
+          <button class="tool" id="bDown" title="Download the picture" aria-label="Download the picture"><svg class="i"><use href="#i-down"/></svg></button>
+          <button class="tool" id="bFull" title="Full screen" aria-label="Full screen"><svg class="i"><use href="#i-full"/></svg></button>
         </div>
-      </div>
+        <div class="addr">RTSP <code id="rtsp">rtsp://</code><button class="btn ico" id="bCopy" title="Copy the address" aria-label="Copy the RTSP address"><svg class="i"><use href="#i-copy"/></svg></button></div>
+      </section>
 
-      <div class="card"><h2>📊 Status</h2><div class="body">
-        <div class="stats">
-          <div class="stat"><div class="k">⚡ CPU</div><div class="v" id="sCpu">—<small>%</small></div><div class="bar"><i id="sCpuBar"></i></div></div>
-          <div class="stat"><div class="k">🧠 RAM</div><div class="v" id="sRam">—<small>%</small></div><div class="bar"><i id="sRamBar"></i></div></div>
-          <div class="stat"><div class="k">📶 WiFi</div><div class="v" id="sWifi">—<small> dBm</small></div><div class="bar"><i id="sWifiBar"></i></div><div class="s2" id="sSsid">—</div></div>
-          <div class="stat"><div class="k">💡 Light</div><div class="v" id="sLight">—</div><div class="s2" id="sDark">—</div></div>
-          <div class="stat"><div class="k">💾 SD card</div><div class="v" id="sSd">—</div><div class="s2" id="sSdFree">—</div></div>
-          <div class="stat"><div class="k">⏱ Uptime</div><div class="v" id="sUp" style="font-size:16px">—</div><div class="s2" id="sIp">—</div></div>
-        </div>
-      </div></div>
+      <dl class="card facts" aria-label="Camera state">
+        <div class="fact"><dt>WiFi</dt><dd id="fWifi">…</dd><small id="fSsid">&nbsp;</small></div>
+        <div class="fact"><dt>SD card</dt><dd id="fSd">…</dd><small id="fSd2">&nbsp;</small></div>
+        <div class="fact"><dt>Memory</dt><dd id="fRam">…</dd><small id="fLoad">&nbsp;</small></div>
+        <div class="fact"><dt>Viewers</dt><dd id="fView">…</dd><small>over RTSP</small></div>
+        <div class="fact"><dt>Running for</dt><dd id="fUp">…</dd><small id="fVer">&nbsp;</small></div>
+      </dl>
     </div>
 
-    <div class="card"><div class="body">
-      <div class="tabs">
-        <button class="on" data-t="img">Image</button>
-        <button data-t="night">Night/IR</button>
-        <button data-t="motion">Motion</button>
-        <button data-t="events">Events</button>
-        <button data-t="rec">Recording</button>
-        <button data-t="net">Network</button>
-        <button data-t="svc">Services</button>
-        <button data-t="sys">System</button>
+    <section class="card" id="panel" aria-label="Settings">
+      <nav role="tablist">
+        <button role="tab" data-p="camera"><svg class="i"><use href="#i-cam"/></svg>Camera</button>
+        <button role="tab" data-p="motion"><svg class="i"><use href="#i-motion"/></svg>Motion</button>
+        <button role="tab" data-p="clips"><svg class="i"><use href="#i-clips"/></svg>Clips</button>
+        <button role="tab" data-p="network"><svg class="i"><use href="#i-net"/></svg>Network</button>
+        <button role="tab" data-p="services"><svg class="i"><use href="#i-svc"/></svg>Services</button>
+        <button role="tab" data-p="system"><svg class="i"><use href="#i-sys"/></svg>System</button>
+      </nav>
+
+      <div class="pane" id="p-camera" role="tabpanel">
+        <h2>Picture</h2>
+        <div class="row"><div><b>Brightness</b></div><div class="inline"><input type="range" min="0" max="100" data-set="brightness" aria-label="Brightness"><output></output></div></div>
+        <div class="row"><div><b>Contrast</b></div><div class="inline"><input type="range" min="0" max="100" data-set="contrast" aria-label="Contrast"><output></output></div></div>
+        <div class="row"><div><b>Sharpness</b></div><div class="inline"><input type="range" min="0" max="100" data-set="sharpness" aria-label="Sharpness"><output></output></div></div>
+        <div class="row"><div><b>Upside down</b></div><label class="sw"><input type="checkbox" data-set="flip" aria-label="Upside down"><i></i></label></div>
+        <div class="row"><div><b>Mirrored</b></div><label class="sw"><input type="checkbox" data-set="mirror" aria-label="Mirrored"><i></i></label></div>
+        <div class="row"><div><b>Wide dynamic range</b><small>For scenes with bright and dark areas</small></div><label class="sw"><input type="checkbox" data-set="wdr" aria-label="Wide dynamic range"><i></i></label></div>
+        <div class="row"><div><b>Date and time in the picture</b></div><label class="sw"><input type="checkbox" data-set="osd_time" aria-label="Date and time in the picture"><i></i></label></div>
+        <div class="row"><div><b>Flicker of lamps</b><small>50 Hz in Europe. Applies after a restart</small></div><select data-set="frequency" aria-label="Flicker of lamps"><option value="0">Off</option><option value="1">50 Hz</option><option value="2">60 Hz</option></select></div>
+        <div class="row"><div><b>Loudness of the speaker</b><small>Talking and chime</small></div><div class="inline"><input type="range" min="0" max="100" step="5" data-set="speaker_vol" aria-label="Loudness of the speaker"><output></output></div></div>
+        <h2>Night</h2>
+        <div class="row"><div><b>Night vision</b><small>Infrared light</small></div><div class="seg" id="irSeg"><button data-v="0">Auto</button><button data-v="1">Off</button><button data-v="2">On</button></div></div>
+        <div class="row"><div><b>Status light</b><small>Blue light on the camera</small></div><label class="sw"><input type="checkbox" data-set="state_led" aria-label="Status light"><i></i></label></div>
       </div>
 
-      <div class="pane on" id="p-img">
-        <div class="row"><div class="lbl"><b>Flip</b><span>vertical rotation</span></div><label class="sw"><input type="checkbox" id="cFlip"><i></i></label></div>
-        <div class="row"><div class="lbl"><b>Mirror</b><span>horizontal rotation</span></div><label class="sw"><input type="checkbox" id="cMirror"><i></i></label></div>
-        <div class="row"><div class="lbl"><b>Timestamp (OSD)</b></div><label class="sw"><input type="checkbox" id="cOsd"><i></i></label></div>
-        <div class="row"><div class="lbl"><b>WDR</b><span>dynamic range</span></div><label class="sw"><input type="checkbox" id="cWdr"><i></i></label></div>
-        <div class="row"><div class="lbl"><b>Anti-flicker</b></div><select id="cFreq"><option value="0">50 Hz</option><option value="1">60 Hz</option></select></div>
-        <div class="row"><div class="lbl"><b>Brightness</b></div><div class="rng"><input type="range" id="cBright" min="0" max="100"><b id="vBright">50</b></div></div>
-        <div class="row"><div class="lbl"><b>Contrast</b></div><div class="rng"><input type="range" id="cContrast" min="0" max="100"><b id="vContrast">50</b></div></div>
-        <div class="row"><div class="lbl"><b>Sharpness</b></div><div class="rng"><input type="range" id="cSharp" min="0" max="100"><b id="vSharp">50</b></div></div>
-        <div class="actions"><button class="btn" onclick="saveVideo()">Save image</button></div>
+      <div class="pane" id="p-motion" role="tabpanel" hidden>
+        <div class="row"><div><b>Detect motion</b><small>Shown here and sent over MQTT</small></div><label class="sw"><input type="checkbox" data-set="md_switch" aria-label="Detect motion"><i></i></label></div>
+        <div class="row"><div><b>Sensitivity</b></div><select data-set="md_sensitivity" aria-label="Sensitivity"><option value="0">Very low</option><option value="1">Low</option><option value="2">Medium</option><option value="3">High</option><option value="4">Very high</option></select></div>
+        <div class="row"><div><b>Record to the SD card</b><small id="recState">&nbsp;</small></div><label class="sw"><input type="checkbox" id="recOn" aria-label="Record motion to the SD card"><i></i></label></div>
+        <div class="row"><div><b>Test</b><small>Pretends that something moved and plays the chime</small></div><button class="btn" id="bTest">Test</button></div>
+        <h2>Recorded since the last restart</h2>
+        <div class="list" id="events"><div class="empty">…</div></div>
       </div>
 
-      <div class="pane" id="p-night">
-        <div class="row"><div class="lbl"><b>Night vision / IR</b><span>IR-cut switches automatically by light</span></div>
-          <select id="cIr"><option value="0">Auto</option><option value="2">Night (IR on)</option><option value="1">Day (IR off)</option></select></div>
-        <div class="row"><div class="lbl"><b>Status LED</b><span>blue indicator</span></div><label class="sw"><input type="checkbox" id="cLed"><i></i></label></div>
-        <div class="actions"><button class="btn" onclick="saveNight()">Save night/IR</button></div>
+      <div class="pane" id="p-clips" role="tabpanel" hidden>
+        <div class="row"><div><b id="clipCount">Clips</b><small id="clipSpace">&nbsp;</small></div><select id="day" aria-label="Day" hidden></select></div>
+        <div class="list" id="clips"><div class="empty">…</div></div>
       </div>
 
-      <div class="pane" id="p-motion">
-        <div class="row"><div class="lbl"><b>Motion detection</b><span>live badge &amp; MQTT alerts. For SD clips, use the Recording tab</span></div><label class="sw"><input type="checkbox" id="cMd"><i></i></label></div>
-        <div class="row"><div class="lbl"><b>Sensitivity</b></div><select id="cMdSens"><option value="0">Very low</option><option value="1">Low</option><option value="2">Medium</option><option value="3">High</option><option value="4">Very high</option></select></div>
-        <div class="actions"><button class="btn" onclick="saveAlarm()">Save motion</button><button class="btn ghost" onclick="testMotion()">🎯 Test</button></div>
+      <div class="pane" id="p-network" role="tabpanel" hidden>
+        <h2>WiFi</h2>
+        <div class="row"><div><b id="nSsid">…</b><small id="nSig">&nbsp;</small></div><button class="btn" id="bScan">Find networks</button></div>
+        <div class="list" id="nets" hidden></div>
+        <form class="form" id="wifiForm" hidden>
+          <label>Network<input type="text" id="wSsid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+          <label>Password<input type="password" id="wPass" maxlength="63" autocomplete="new-password" placeholder="empty for an open network"></label>
+          <div class="inline"><button class="btn pri">Connect</button><span class="state" id="wState" role="status"></span></div>
+          <div class="note" style="padding:0">If the new network does not work, the camera returns to the old one after about a minute.</div>
+        </form>
+        <h2>Address</h2>
+        <form class="form" id="hostForm">
+          <label>Name of the camera<span class="inline" style="flex-wrap:nowrap"><input type="text" id="hName" maxlength="63" autocapitalize="off" spellcheck="false" pattern="[A-Za-z0-9][A-Za-z0-9\-]+" title="Letters, digits and hyphens"><button class="btn">Save</button></span></label>
+          <div class="note" style="padding:0" id="hLocal"></div>
+        </form>
+        <div class="row"><div><b>IP address</b><small id="ipNow">&nbsp;</small></div><div class="seg" id="ipSeg"><button data-v="dhcp">Automatic</button><button data-v="static">Fixed</button></div></div>
+        <form class="inline" id="ipForm" style="padding:8px 0;flex-wrap:nowrap" hidden><input type="text" id="ip" inputmode="decimal" placeholder="192.168.1.50" aria-label="Fixed IP address"><button class="btn">Save</button></form>
       </div>
 
-      <div class="pane" id="p-events">
-        <div class="flex" style="justify-content:space-between;margin-bottom:12px"><span class="sublabel">Recent motion</span><button class="btn ghost sm" onclick="loadMotionLog()">⟳ Reload</button></div>
-        <div id="moLog"><div class="muted">—</div></div>
+      <div class="pane" id="p-services" role="tabpanel" hidden>
+        <h2>In the network</h2>
+        <div class="row"><div><b>ONVIF</b><small>Recorders and apps find the camera</small></div><label class="sw"><input type="checkbox" data-conf="ONVIF_ENABLE" aria-label="ONVIF"><i></i></label></div>
+        <div class="row"><div><b>Name in the network</b><small id="mdnsName">mDNS</small></div><label class="sw"><input type="checkbox" data-conf="MDNS_ENABLE" aria-label="Name in the network"><i></i></label></div>
+        <div class="row"><div><b>Telnet</b><small>Port 23, needs the password</small></div><label class="sw"><input type="checkbox" data-conf="TELNET_ENABLE" aria-label="Telnet"><i></i></label></div>
+        <h2>MQTT, Home Assistant</h2>
+        <form class="form" id="mqttForm">
+          <div class="two" style="grid-template-columns:1fr 92px"><label>Server<input type="text" id="mHost" placeholder="192.168.1.10" autocapitalize="off" spellcheck="false"></label><label>Port<input type="number" id="mPort" min="1" max="65535"></label></div>
+          <label>Topic<input type="text" id="mTopic" autocapitalize="off" spellcheck="false" pattern="[^#+ ]+" title="No spaces, # or +"></label>
+          <div class="two"><label>User<input type="text" id="mUser" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Password<input type="password" id="mPass" autocomplete="new-password"></label></div>
+          <div class="inline"><button class="btn pri">Save</button><span class="state" id="mState"></span></div>
+          <div class="note" style="padding:0" id="mHint"></div>
+        </form>
+        <h2>Button on the camera</h2>
+        <div class="row"><div><b>Short press</b></div><select data-conf="BTN_SHORT" aria-label="Short press"><option value="chime">Chime</option><option value="snapshot">Picture to the SD card</option><option value="none">Nothing</option></select></div>
+        <div class="row"><div><b>Hold 3 seconds</b><small>15 seconds always resets the password</small></div><select data-conf="BTN_LONG" aria-label="Hold 3 seconds"><option value="reboot">Restart</option><option value="chime">Chime</option><option value="none">Nothing</option></select></div>
       </div>
 
-      <div class="pane" id="p-rec">
-        <div class="row"><div class="lbl"><b>Motion recording</b><span>records ~30s clips to SD on motion — applies instantly</span></div><label class="sw"><input type="checkbox" id="cRec" onchange="saveRec()"><i></i></label></div>
-        <div class="sdline"><span>Status</span><b id="recStatus">—</b></div>
-        <input type="hidden" id="cClip" value="60">
-        <div class="sdline"><span>SD card</span><b id="rSd">—</b></div>
-        <div class="sdline"><span>Free space</span><b id="rSdFree">—</b></div>
-        <div class="actions"><button class="btn ghost" onclick="loadSd()">⟳ SD</button><button class="btn danger" onclick="fmtSd()">Format SD</button></div>
-        <div class="flex" style="justify-content:space-between;margin:22px 0 11px"><span class="sublabel">Recordings on SD</span><div class="flex" style="gap:8px"><select id="recDay" onchange="renderRecs()" style="min-width:90px"><option value="">All days</option></select><button class="btn ghost sm" onclick="loadRecs()">⟳</button></div></div>
-        <video id="clipPlayer" controls playsinline style="display:none"></video>
-        <div id="recList"><div class="muted">—</div></div>
+      <div class="pane" id="p-system" role="tabpanel" hidden>
+        <h2>Firmware</h2>
+        <div class="row"><div><b id="sVer">…</b><small>New versions are on <a href="https://github.com/kubonm/lsc-actioncam-hack/releases" target="_blank" rel="noopener">GitHub</a></small></div><button class="btn" id="bFw">Update from file</button><input type="file" id="fwFile" accept=".bin" hidden></div>
+        <div id="fwBox" class="form" role="status" hidden><progress id="fwBar" max="100"></progress><span class="note" style="padding:0" id="fwTxt"></span></div>
+        <h2>Password</h2>
+        <form class="form" id="passForm">
+          <label>New password<span class="inline" style="flex-wrap:nowrap"><input type="password" id="pass" minlength="6" maxlength="63" autocomplete="new-password" required><button class="btn">Change</button></span></label>
+          <div class="note" style="padding:0">For this page, talking, telnet and FTP. The live picture needs no password.</div>
+        </form>
+        <h2>Camera</h2>
+        <div class="row"><div><b>Clock</b><small id="sClock">&nbsp;</small></div><button class="btn" id="bNtp">Set from internet</button></div>
+        <div class="row"><div><b>SD card</b><small id="sSd">&nbsp;</small></div><button class="btn bad" id="bFormat">Erase</button></div>
+        <div class="row"><div><b>Restart</b><small>Takes about a minute</small></div><button class="btn" id="bReboot">Restart</button></div>
+        <h2>For experts</h2>
+        <div class="row"><div><b>Logs</b></div><button class="btn" id="bLogs">Show</button></div>
+        <pre id="logs" hidden></pre>
+        <form class="inline" id="shForm" style="padding:10px 0 0;flex-wrap:nowrap"><input type="text" id="cmd" placeholder="Command, runs as root" aria-label="Command" autocapitalize="off" autocomplete="off" spellcheck="false"><button class="btn">Run</button></form>
+        <pre id="shOut" hidden></pre>
       </div>
-
-      <div class="pane" id="p-net">
-        <div class="row"><div class="lbl"><b>Hostname</b></div><input type="text" id="cHost" placeholder="lscactioncam"></div>
-        <div class="actions" style="margin:4px 0 14px"><button class="btn sm" onclick="saveHost()">Save hostname</button></div>
-        <div class="row"><div class="lbl"><b>IP mode</b><span>DHCP is always the fallback</span></div><select id="cIpMode" onchange="document.getElementById('rowStaticIp').style.display=this.value==='static'?'':'none'"><option value="dhcp">DHCP (automatic)</option><option value="static">Static</option></select></div>
-        <div class="row" id="rowStaticIp" style="display:none"><div class="lbl"><b>Static IP</b><span>reboot to apply</span></div><input type="text" id="cStaticIp" placeholder="192.168.1.50"></div>
-        <div class="actions" style="margin:4px 0 14px"><button class="btn sm" onclick="saveNetwork()">Save IP settings</button></div>
-        <div class="row"><div class="lbl"><b>WiFi network</b><span id="netInfo">—</span></div><button class="btn ghost sm" onclick="scanWifi()">Scan</button></div>
-        <div id="wifiList"></div>
-        <div class="flex" style="margin-top:12px"><input type="text" id="wSsid" placeholder="SSID" style="flex:1"><input type="password" id="wPass" placeholder="password"><button class="btn sm" onclick="saveWifi()">Connect</button></div>
-      </div>
-
-      <div class="pane" id="p-svc">
-        <div class="row"><div class="lbl"><b>mDNS</b><span>reachable as hostname.local</span></div><label class="sw"><input type="checkbox" id="cMdns"><i></i></label></div>
-        <div class="row"><div class="lbl"><b>ONVIF</b><span>discovery + RTSP for NVRs</span></div><label class="sw"><input type="checkbox" id="cOnvif"><i></i></label></div>
-        <div class="row"><div class="lbl"><b>MQTT → Home Assistant</b><span id="mqttStat">publish motion &amp; status</span></div><label class="sw"><input type="checkbox" id="cMqtt" onchange="document.getElementById('mqttBox').style.display=this.checked?'':'none'"><i></i></label></div>
-        <div id="mqttBox" style="display:none">
-          <div class="row"><div class="lbl"><b>Broker</b></div><input type="text" id="cMqBroker" placeholder="192.168.1.10" style="width:150px"></div>
-          <div class="row"><div class="lbl"><b>Port</b></div><input type="number" id="cMqPort" value="1883" style="width:90px"></div>
-          <div class="row"><div class="lbl"><b>Topic</b></div><input type="text" id="cMqTopic" placeholder="lsccam" style="width:150px"></div>
-          <div class="row"><div class="lbl"><b>User</b></div><input type="text" id="cMqUser" placeholder="(optional)" style="width:150px"></div>
-          <div class="row"><div class="lbl"><b>Password</b></div><input type="password" id="cMqPass" placeholder="(optional)" style="width:150px"></div>
-          <div class="muted" style="padding:6px 0">HA sensor: <code style="font-size:11px">binary_sensor</code> on <code style="font-size:11px" id="mqttTopicHint">lsccam/motion</code></div>
-        </div>
-        <div class="row"><div class="lbl"><b>Button — short press</b></div><select id="cBtnShort"><option value="chime">Chime</option><option value="snapshot">Snapshot to SD</option><option value="siren">Siren pulse</option><option value="none">Nothing</option></select></div>
-        <div class="row"><div class="lbl"><b>Button — long press (3s)</b></div><select id="cBtnLong"><option value="reboot">Reboot</option><option value="chime">Chime</option><option value="none">Nothing</option></select></div>
-        <div class="actions"><button class="btn" onclick="saveServices()">Save services</button><span class="muted" style="align-self:center">reboot to apply</span></div>
-      </div>
-
-      <div class="pane" id="p-sys">
-        <div class="row"><div class="lbl"><b>Sync time (NTP)</b><span id="curTime">—</span></div><button class="btn ghost sm" onclick="ntp()">Sync</button></div>
-        <div class="row"><div class="lbl"><b>Telnet (port 23)</b><span>password access</span></div><label class="sw"><input type="checkbox" id="cTelnet" checked><i></i></label></div>
-        <div class="row"><div class="lbl"><b>Master password</b><span>telnet · ftp · web · api</span></div><div class="flex"><input type="password" id="newPass" placeholder="new password" style="width:130px"><button class="btn sm" onclick="savePass()">Change</button></div></div>
-        <div class="row"><div class="lbl"><b>Firmware update</b><span>upload a firmware file</span></div><div class="flex"><input type="file" id="fwFile" accept=".bin" style="flex:1"><button class="btn sm" onclick="flashFw()">Flash</button></div></div>
-        <div class="row" id="fwStatRow" style="display:none"><div class="lbl"><b>Flashing…</b><span id="fwStat">uploading</span></div></div>
-        <div class="row"><div class="lbl"><b>Reboot camera</b></div><button class="btn danger sm" onclick="reboot()">Reboot</button></div>
-        <div class="row"><div class="lbl"><b>Logs</b><span>recorder + system tail</span></div><button class="btn ghost sm" onclick="loadLogs()">View logs</button></div>
-        <pre class="logbox" id="logOut" style="display:none">—</pre>
-        <div style="margin-top:16px">
-          <div class="sublabel" style="margin-bottom:7px">Shell (root)</div>
-          <div class="flex"><input type="text" id="cmd" placeholder="e.g. ls -la /mnt/DCIM/record" style="flex:1" onkeydown="if(event.key==='Enter')runCmd()"><button class="btn sm" onclick="runCmd()">Run</button></div>
-          <div class="term" id="termOut">$ _</div>
-        </div>
-      </div>
-    </div></div>
+    </section>
   </div>
-  <div class="foot">made with love to cheap things by <a href="https://kjubounmedia.com" target="_blank">kubo rosypal</a> &amp; AI</div>
+
+  <footer>
+    <span>made with love to cheap things by <a href="https://kjubounmedia.com" target="_blank" rel="noopener">kubo rosypal</a> &amp; AI</span>
+    <a href="https://github.com/kubonm/lsc-actioncam-hack" target="_blank" rel="noopener"><svg><use href="#i-gh"/></svg>GitHub</a>
+  </footer>
 </div>
-<div class="toast" id="toast"></div>
+
+<dialog id="ask"><form method="dialog"><h3 id="askT"></h3><p id="askP"></p><div class="end"><button class="btn" value="no" id="askNo">Cancel</button><button class="btn pri" value="yes" id="askYes">OK</button></div></form></dialog>
+<dialog id="wait"><h3 id="waitT"></h3><p id="waitP"></p><br><progress></progress></dialog>
+<dialog id="player" class="wide">
+  <div class="top"><b id="plT"></b>
+    <button class="btn ico" id="plPrev" aria-label="Newer clip"><svg class="i"><use href="#i-prev"/></svg></button>
+    <button class="btn ico" id="plNext" aria-label="Older clip"><svg class="i"><use href="#i-next"/></svg></button>
+    <a class="btn ico" id="plDown" download aria-label="Download"><svg class="i"><use href="#i-down"/></svg></a>
+    <button class="btn ico" id="plX" aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
+  <video id="video" controls playsinline></video>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script>
+'use strict';
 const $=id=>document.getElementById(id);
-const sh=c=>api('/api/shell',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'cmd='+encodeURIComponent(c)});
-const api=(p,o)=>fetch(p,o).then(r=>r.json());
-function toast(m,ok=true){const t=$('toast');t.textContent=m;t.className='toast show '+(ok?'ok':'err');setTimeout(()=>t.className='toast',2600);}
-(function(){try{const s=localStorage.getItem('lsc-theme');if(s)document.documentElement.dataset.theme=s;$('themeBtn').textContent=document.documentElement.dataset.theme==='light'?'☀️':'🌙';}catch(e){}})();
-$('themeBtn').onclick=()=>{const n=document.documentElement.dataset.theme==='light'?'dark':'light';document.documentElement.dataset.theme=n;$('themeBtn').textContent=n==='light'?'☀️':'🌙';try{localStorage.setItem('lsc-theme',n);}catch(e){}};
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('on'));
-  document.querySelectorAll('.pane').forEach(x=>x.classList.remove('on'));
-  b.classList.add('on');$('p-'+b.dataset.t).classList.add('on');
-  if(b.dataset.t==='rec')loadRecs();
-  if(b.dataset.t==='svc')loadServices();
-  if(b.dataset.t==='events')loadMotionLog();
-});
-let inflight=false,liveOn=false;
-function snap(){if(liveOn||inflight)return;inflight=true;const im=new Image();im.onload=()=>{$('live').src=im.src;inflight=false;};im.onerror=()=>{inflight=false;};im.src='/snapshot.jpg?t='+Date.now();}
-let snapTimer=setInterval(snap,2500);
-async function loadStatus(){
-  try{
-    const s=await api('/api/status');
-    $('connDot').classList.add('on');$('connTxt').textContent='online';
-    $('hHost').textContent=s.hostname||'LSC Camera';document.title=(s.hostname||'LSC Camera')+' · Control';$('hSub').textContent='firmware '+(s.fw_version||'…');
-    if(s.datetime){const d=s.datetime.split(' ');$('clkTime').textContent=(d[1]||'').slice(0,5);$('clkDate').textContent=d[0]||'';$('curTime').textContent=s.datetime;}
-    $('sCpu').innerHTML=(s.cpu?.usage_pct??'—')+'<small>%</small>';setBar($('sCpuBar'),s.cpu?.usage_pct||0);
-    $('sRam').innerHTML=(s.ram?.usage_pct??'—')+'<small>%</small>';setBar($('sRamBar'),s.ram?.usage_pct||0);
-    const dbm=s.wifi?.signal_dbm;$('sWifi').innerHTML=(dbm??'—')+'<small> dBm</small>';$('sSsid').textContent=s.wifi?.ssid||'—';
-    if(dbm!=null){const q=Math.max(0,Math.min(100,2*(dbm+100)));const i=$('sWifiBar');i.style.width=q+'%';i.className=q>45?'good':'warn';}
-    $('sLight').textContent=s.light?.adc_raw??'—';$('sDark').textContent=s.light?.is_dark?'🌙 dark':'☀️ light';
-    if(s.sdcard?.detected){$('sSd').textContent=(s.sdcard.total_mb/1024).toFixed(1)+' GB';$('sSdFree').textContent=s.sdcard.free_mb+' MB free';}
-    else{$('sSd').textContent='—';$('sSdFree').textContent='not inserted';}
-    $('sUp').textContent=s.uptime_str||'—';$('sIp').textContent=s.wifi?.ip||'—';
-    $('rtsp').textContent='rtsp://'+(s.wifi?.ip||'…')+':554/main_ch';
-    $('netInfo').textContent=(s.wifi?.ssid||'—')+' · '+(dbm||'')+' dBm · '+(s.wifi?.ip||'');
-    const mo=$('moBadge');if(s.motion?.detected){mo.classList.add('active');mo.querySelector('span:last-child').textContent='MOTION!';}
-    else{mo.classList.remove('active');mo.querySelector('span:last-child').textContent='no motion';}
-  }catch(e){$('connDot').classList.remove('on');$('connTxt').textContent='offline';}
+const all=(q,r=document)=>[...r.querySelectorAll(q)];
+/* DOM builder: text always goes in as text, names of foreign WiFi networks included */
+function el(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k.startsWith('on'))e[k]=props[k];else if(k==='class')e.className=props[k];else e.setAttribute(k,props[k]);}e.append(...kids.filter(k=>k!=null));return e;}
+function icon(n){const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),u=document.createElementNS('http://www.w3.org/2000/svg','use');s.setAttribute('class','i');u.setAttribute('href','#i-'+n);s.append(u);return s;}
+const setIcon=(b,n)=>b.querySelector('use').setAttribute('href','#i-'+n);
+const form=o=>new URLSearchParams(o).toString();
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function api(path,data,ms=15000){
+  const o={cache:'no-store'};
+  if(data!==undefined){o.method='POST';o.headers={'Content-Type':'application/x-www-form-urlencoded'};o.body=form(data);}
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);o.signal=c.signal;
+  let r,d;
+  try{r=await fetch(path,o);d=await r.json().catch(()=>({}));}
+  catch(e){throw new Error('The camera does not answer');}
+  finally{clearTimeout(t);}
+  if(!r.ok)throw Object.assign(new Error(d.error||('Error '+r.status)),{code:d.code});
+  return d;
 }
-function setBar(i,v){i.style.width=v+'%';i.className=v>85?'warn':'';}
+const sh=async(cmd,ms)=>((await api('/api/shell',{cmd},ms)).output||'').trim();
+let toastT;
+function toast(m,bad){const t=$('toast');t.textContent=m;t.className='show'+(bad?' bad':'');clearTimeout(toastT);toastT=setTimeout(()=>t.className='',bad?5000:2200);}
+const fail=e=>toast(e.message||'Something went wrong',true);
+/* run fn for a button: no double clicks, errors always shown */
+const busy=(b,fn)=>async ev=>{if(ev)ev.preventDefault();if(b.disabled)return;b.disabled=true;try{await fn(ev);}catch(e){fail(e);}finally{b.disabled=false;}};
+const onSubmit=(id,fn)=>{const f=$(id),b=f.querySelector('button:not([type=button])');f.onsubmit=busy(b,fn);};
+function ask(title,text,yes,bad){return new Promise(res=>{$('askT').textContent=title;$('askP').textContent=text;$('askYes').textContent=yes||'OK';$('askYes').className='btn pri'+(bad?' bad':'');$('askNo').hidden=yes===null;if(yes===null)$('askYes').textContent='Close';const d=$('ask');d.returnValue='';d.onclose=()=>res(d.returnValue==='yes');d.showModal();});}
+
+/* ---------- theme: follows the system unless chosen here ---------- */
+const THEMES=['auto','light','dark'];
+function theme(t){if(t==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=t;setIcon($('theme'),t);const n='Theme: '+{auto:'same as the system',light:'light',dark:'dark'}[t];$('theme').title=n;$('theme').setAttribute('aria-label',n);return n;}
+let curTheme='auto';try{curTheme=localStorage.getItem('theme')||'auto';}catch(e){}
+if(!THEMES.includes(curTheme))curTheme='auto';
+theme(curTheme);
+$('theme').onclick=()=>{curTheme=THEMES[(THEMES.indexOf(curTheme)+1)%3];try{localStorage.setItem('theme',curTheme);}catch(e){}toast(theme(curTheme));};
+
+/* ---------- sections ---------- */
+const tabs=all('nav button'),LOAD={camera:loadSettings,motion:()=>{loadSettings();loadEvents();},clips:loadClips,network:loadNetwork,services:loadConfig,system:()=>{}};
+function show(p,user){
+  if(!LOAD[p])p='camera';
+  tabs.forEach(b=>b.setAttribute('aria-selected',b.dataset.p===p));
+  all('.pane').forEach(x=>x.hidden=x.id!=='p-'+p);
+  try{history.replaceState(null,'','#'+p);}catch(e){}
+  if(user&&matchMedia('(max-width:999px)').matches)$('panel').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+  LOAD[p]();
+}
+tabs.forEach((b,i)=>{b.onclick=()=>show(b.dataset.p,true);b.onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const n=tabs[(i+d+tabs.length)%tabs.length];n.focus();show(n.dataset.p);}};});
+
+/* ---------- live picture ---------- */
+const img=$('live');let live=false,loading=false,liveT;
+function still(){
+  if(live||loading||document.hidden)return;loading=true;
+  const n=new Image();n.onload=()=>{if(!live)img.src=n.src;loading=false;};n.onerror=()=>{loading=false;};
+  n.src='/snapshot.jpg?t='+Date.now();
+}
+function setLive(on){
+  live=on;clearTimeout(liveT);
+  $('bLive').classList.toggle('main',!on);$('bLive').classList.toggle('on',on);
+  setIcon($('bLive'),on?'pause':'play');$('bLive').querySelector('span').textContent=on?'Pause':'Live';
+  $('tMode').textContent=on?'Live, about 4 fps':'Still, every 2.5 s';
+  if(on)stream();else{img.onerror=null;still();}
+}
+function stream(){
+  img.onerror=()=>{if(live)liveT=setTimeout(stream,2000);};
+  img.src='/mjpeg?t='+Date.now();
+  liveT=setTimeout(()=>{if(live)stream();},120000);          /* the camera ends a stream after a few minutes */
+}
+$('bLive').onclick=()=>setLive(!live);
+let wasLive=false;
+document.addEventListener('visibilitychange',()=>{if(document.hidden){wasLive=live;if(live){setLive(false);img.src='/snapshot.jpg?t='+Date.now();}}else{if(wasLive)setLive(true);status();still();}});
+$('bDown').onclick=()=>{const a=el('a',{href:'/snapshot.jpg?t='+Date.now(),download:($('host').textContent||'camera')+'_'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.jpg'});document.body.append(a);a.click();a.remove();};
+$('bSd').onclick=busy($('bSd'),async()=>{const o=await sh('[ -f /tmp/sd_ready ] || { echo NOSD; exit; }; cp /tmp/snapshot.jpg /mnt/DCIM/snap_$(date +%Y%m%d_%H%M%S).jpg && echo OK');if(o==='OK')toast('Picture saved to the SD card');else throw new Error(o==='NOSD'?'There is no SD card in the camera':'The picture could not be saved');});
+$('bChime').onclick=busy($('bChime'),async()=>{await api('/api/ping',{});toast('Chime played');});
+$('bFull').onclick=()=>{const v=$('view');if(document.fullscreenElement)document.exitFullscreen();else if(v.requestFullscreen)v.requestFullscreen();else if(v.webkitRequestFullscreen)v.webkitRequestFullscreen();else open('/mjpeg');};
+$('bCopy').onclick=async()=>{const t=$('rtsp').textContent;try{await navigator.clipboard.writeText(t);}catch(e){const i=el('input',{});i.value=t;document.body.append(i);i.select();document.execCommand('copy');i.remove();}toast('Address copied');};
+
+/* ---------- talk ---------- */
+let talk=null;
+function ulaw(s){const BIAS=0x84;let sign=(s>>8)&0x80;if(sign)s=-s;if(s>32635)s=32635;s+=BIAS;let e=7;for(let m=0x4000;(s&m)===0&&e>0;e--,m>>=1){}return ~(sign|(e<<4)|((s>>(e+3))&15))&255;}
+function talkUi(on){$('bTalk').classList.toggle('rec',on);$('bTalk').querySelector('span').textContent=on?'Stop':'Talk';}
+function stopTalk(){if(!talk)return;const t=talk;talk=null;talkUi(false);try{t.node&&t.node.disconnect();}catch(e){}try{t.ctx&&t.ctx.close();}catch(e){}try{t.mic&&t.mic.getTracks().forEach(x=>x.stop());}catch(e){}try{t.ws&&t.ws.close();}catch(e){}}
+$('bTalk').onclick=busy($('bTalk'),async()=>{
+  if(talk){stopTalk();return;}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    await ask('The browser blocks the microphone','Browsers allow the microphone only on secure pages, and the camera has no certificate.\n\nChrome or Edge on a computer: open\nchrome://flags/#unsafely-treat-insecure-origin-as-secure\nadd '+location.origin+' , choose Enabled and restart the browser.',null);return;}
+  const t=talk={};
+  try{
+    t.mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}}).catch(e=>{throw new Error(e.name==='NotFoundError'?'No microphone found':'The browser did not allow the microphone');});
+    const ticket=(await api('/api/talk',{})).ticket;
+    if(talk!==t)return;
+    t.ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:8000});
+    t.ws=new WebSocket('ws://'+location.hostname+':8189/?t='+ticket);t.ws.binaryType='arraybuffer';
+    await new Promise((ok,no)=>{t.ws.onopen=ok;t.ws.onerror=()=>no(new Error('The camera did not accept the sound connection'));setTimeout(()=>no(new Error('The camera did not accept the sound connection')),6000);});
+    t.ws.onerror=null;t.ws.onclose=()=>{if(talk===t){stopTalk();toast('Talking ended');}};
+    const src=t.ctx.createMediaStreamSource(t.mic),mute=t.ctx.createGain();mute.gain.value=0;
+    t.node=t.ctx.createScriptProcessor(512,1,1);
+    t.node.onaudioprocess=ev=>{if(t.ws.readyState!==1)return;const f=ev.inputBuffer.getChannelData(0),o=new Uint8Array(f.length);for(let i=0;i<f.length;i++)o[i]=ulaw(Math.max(-1,Math.min(1,f[i]))*32767|0);t.ws.send(o.buffer);};
+    src.connect(t.node);t.node.connect(mute);mute.connect(t.ctx.destination);
+    talkUi(true);toast('Speak, the camera plays it');
+  }catch(e){if(talk===t)stopTalk();throw e;}
+});
+
+/* ---------- state ---------- */
+let st=null,misses=0;
+const gb=mb=>mb>=1024?(mb/1024).toFixed(1)+' GB':mb+' MB';
+function ago(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' d '+h+' h':h?h+' h '+m+' min':m+' min';}
+async function status(){
+  let s;
+  try{s=await api('/api/status',undefined,8000);misses=0;}
+  catch(e){if(++misses>1){$('conn').className='conn off';$('conn').textContent='no connection';}return null;}
+  st=s;
+  $('conn').className='conn on';$('conn').textContent='online';
+  $('host').textContent=document.title=s.hostname||'LSC Camera';
+  $('clock').textContent=$('sClock').textContent=(s.datetime||'').slice(0,16);
+  const q=s.wifi.signal_dbm,w=q>=-55?['Excellent','ok']:q>=-67?['Good','ok']:q>=-75?['Weak','warn']:['Very weak','bad'];
+  $('fWifi').textContent=w[0];$('fSsid').textContent=s.wifi.ssid||'';
+  $('nSsid').textContent=s.wifi.ssid||'Not connected';$('nSig').textContent=w[0]+' signal, '+q+' dBm';
+  const sd=s.sdcard,ok=sd.detected&&sd.mounted;
+  $('fSd').textContent=ok?gb(sd.free_mb)+' free':sd.detected?'Not readable':'None';$('fSd2').textContent=ok?'of '+gb(sd.total_mb):sd.detected?'erase it under System':'no recording';
+  $('sSd').textContent=ok?gb(sd.used_mb)+' used, '+gb(sd.free_mb)+' free':sd.detected?'Not readable':'No card in the camera';$('bFormat').disabled=!sd.detected;
+  $('fRam').textContent=s.ram.usage_pct+' % used';$('fLoad').textContent='load '+s.load.toFixed(1);
+  $('fView').textContent=s.services.rtsp_clients;
+  $('fUp').textContent=ago(s.uptime_sec);$('fVer').textContent='firmware '+s.fw_version;$('sVer').textContent='Version '+s.fw_version;
+  $('rtsp').textContent='rtsp://'+(s.wifi.ip||location.hostname)+':554/main_ch';
+  $('ipNow').textContent='Now '+(s.wifi.ip||'none');
+  $('tMotion').hidden=!s.motion.detected;
+  const r=s.record;
+  if(r){$('tRec').hidden=!r.active;if(!$('recOn').disabled)$('recOn').checked=r.enabled;
+    $('recState').textContent=!ok?'Needs an SD card':r.active?'Recording now':r.enabled?'Ready, clips of about 30 seconds':'Off';}
+  return s;
+}
+
+/* ---------- camera and motion settings, saved at once ---------- */
+const MAP={brightness:['video','brightness'],contrast:['video','contrast'],sharpness:['video','sharpness'],flip:['video','flip'],mirror:['video','mirror'],wdr:['video','wdr'],osd_time:['video','osd_time'],frequency:['video','frequency'],state_led:['night','led'],speaker_vol:['audio','speaker_vol'],md_switch:['alarm','md_switch'],md_sensitivity:['alarm','md_sensitivity']};
+const put=(e,v)=>{if(e.type==='checkbox')e.checked=!!+v;else{e.value=v;if(e.type==='range')e.nextElementSibling.value=v;}};
+const val=e=>e.type==='checkbox'?+e.checked:e.value;
+let chain=Promise.resolve();                                   /* one after another: the camera rewrites one file */
+const save=(path,data)=>chain=chain.catch(()=>{}).then(()=>api(path,data));
 async function loadSettings(){
   try{const d=await api('/api/settings');
-    $('cFlip').checked=!!d.video.flip;$('cMirror').checked=!!d.video.mirror;$('cOsd').checked=!!d.video.osd_time;$('cWdr').checked=!!d.video.wdr;
-    $('cFreq').value=d.video.frequency;$('cBright').value=d.video.brightness;$('vBright').textContent=d.video.brightness;
-    $('cContrast').value=d.video.contrast;$('vContrast').textContent=d.video.contrast;$('cSharp').value=d.video.sharpness;$('vSharp').textContent=d.video.sharpness;
-    $('cIr').value=d.night.ir_mode;$('cLed').checked=!!d.night.led;
-    $('cMd').checked=!!d.alarm.md_switch;$('cMdSens').value=d.alarm.md_sensitivity;
-  }catch(e){}
-  try{const r=await sh("cat /etc/config/rec_on 2>/dev/null");$('cRec').checked=((r.output||'').trim()==='1');}catch(e){}
+    all('[data-set]').forEach(e=>{if(document.activeElement===e&&e.type==='range')return;const m=MAP[e.dataset.set];put(e,d[m[0]][m[1]]);});
+    seg('irSeg',String(d.night.ir_mode));
+  }catch(e){fail(e);}
 }
-['Bright','Contrast','Sharp'].forEach(k=>{$('c'+k).oninput=()=>$('v'+k).textContent=$('c'+k).value;});
-async function post(body,msg){try{const d=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});toast(msg||d.message||'Saved');}catch(e){toast('Save failed',false);}}
-function saveVideo(){post(`flip=${+$('cFlip').checked}&mirror=${+$('cMirror').checked}&osd_time=${+$('cOsd').checked}&wdr=${+$('cWdr').checked}&frequency=${$('cFreq').value}&brightness=${$('cBright').value}&contrast=${$('cContrast').value}&sharpness=${$('cSharp').value}`,'Image saved live');setTimeout(snap,300);}
-function saveNight(){post(`vision_mode=0&ir_mode=${$('cIr').value}&state_led=${+$('cLed').checked}`,'Night/IR saved');}
-function saveAlarm(){post(`md_switch=${+$('cMd').checked}&md_sensitivity=${$('cMdSens').value}&hd_switch=0&sd_switch=0`,'Motion saved');}
-async function saveRec(){
-  const on=+$('cRec').checked;
-  try{await sh("printf '"+on+"' > /etc/config/rec_on; mkdir -p /mnt/DCIM/record /mnt/DCIM/.record_tmp 2>/dev/null");
-    toast(on?'Motion recording ON':'Motion recording OFF');setTimeout(recStatus,400);}
-  catch(e){toast('Error',false);}
-}
-async function chime(){try{await fetch('/api/ping',{method:'POST'});toast('🔔 played');}catch(e){}}
-async function recStatus(){try{const d=await sh("r=$(cat /etc/config/rec_on 2>/dev/null); dn=$(pgrep -f rec_daemon | wc -l); rc=$(ls /mnt/DCIM/.record_tmp/*.mp4 2>/dev/null | wc -l); echo R${r}D${dn}C${rc}");const o=(d.output||'').trim();const el=$('recStatus');if(!el)return;if(/R1D[1-9]C[1-9]/.test(o)){el.innerHTML='<span style="color:#fb7185">● Recording now</span>';}else if(/R1D[1-9]/.test(o)){el.innerHTML='<span style="color:#34d399">● Armed</span> — ~30s clip on motion';}else if(/R1D0/.test(o)){el.textContent='● Armed (service starting…)';}else{el.textContent='Off';}}catch(e){}}
-async function saveHost(){const n=$('cHost').value.trim();if(n.length<2)return toast('Min 2 chars',false);try{await api('/api/hostname',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'hostname='+encodeURIComponent(n)});toast('Hostname saved');}catch(e){toast('Error',false);}}
-async function loadNetwork(){try{const d=await sh("grep '^STATIC_IP=' /etc/config/cam.conf 2>/dev/null | cut -d= -f2");const ip=(d.output||'').trim();if(ip){$('cIpMode').value='static';$('cStaticIp').value=ip;$('rowStaticIp').style.display='';}else{$('cIpMode').value='dhcp';$('rowStaticIp').style.display='none';}}catch(e){}}
-async function saveNetwork(){const mode=$('cIpMode').value;const ip=mode==='static'?$('cStaticIp').value.trim():'';if(mode==='static'&&!/^\d+\.\d+\.\d+\.\d+$/.test(ip))return toast('Enter a valid IP',false);const cmd="touch /etc/config/cam.conf; grep -q '^STATIC_IP=' /etc/config/cam.conf && sed -i 's#^STATIC_IP=.*#STATIC_IP="+ip+"#' /etc/config/cam.conf || echo 'STATIC_IP="+ip+"' >> /etc/config/cam.conf";try{await sh(cmd);toast(mode==='static'?('Static '+ip+' saved — reboot to apply'):'DHCP saved — reboot to apply');}catch(e){toast('Error',false);}}
-function cfgCmd(kv){let c="touch /etc/config/cam.conf";for(const k in kv){const v=kv[k];c+="; grep -q '^"+k+"=' /etc/config/cam.conf && sed -i 's#^"+k+"=.*#"+k+"="+v+"#' /etc/config/cam.conf || echo '"+k+"="+v+"' >> /etc/config/cam.conf";}return c;}
-async function cfgGet(){try{const d=await sh("cat /etc/config/cam.conf 2>/dev/null");const o={};(d.output||'').split('\n').forEach(l=>{const m=l.match(/^([A-Z_]+)=(.*)$/);if(m)o[m[1]]=m[2];});return o;}catch(e){return {};}}
-async function loadServices(){const o=await cfgGet();$('cMdns').checked=o.MDNS_ENABLE!=='0';$('cOnvif').checked=o.ONVIF_ENABLE==='1';const mq=o.MQTT_BROKER&&o.MQTT_BROKER.length>0;$('cMqtt').checked=!!mq;$('mqttBox').style.display=mq?'':'none';$('cMqBroker').value=o.MQTT_BROKER||'';$('cMqPort').value=o.MQTT_PORT||'1883';$('cMqTopic').value=o.MQTT_TOPIC||'lsccam';$('cMqUser').value=o.MQTT_USER||'';$('cMqPass').value=o.MQTT_PASS||'';$('cBtnShort').value=o.BTN_SHORT||'chime';$('cBtnLong').value=o.BTN_LONG||'reboot';$('mqttTopicHint').textContent=(o.MQTT_TOPIC||'lsccam')+'/motion';mqttStatus(mq);}
-async function mqttStatus(cfg){try{const d=await sh("pgrep -f mqttpub|wc -l");const run=(d.output||'').trim()!=='0';const el=$('mqttStat');if(run)el.innerHTML='<span class="pill ok">● publishing to HA</span>';else if(cfg)el.innerHTML='<span class="pill off">configured — reboot to start</span>';else el.textContent='publish motion & status';}catch(e){}}
-function btnScript(a){if(a==='chime')return 'snapcmd PING';if(a==='snapshot')return '[ -f /tmp/sd_ready ] && cp /tmp/snapshot.jpg /mnt/DCIM/btn_$(date +%Y%m%d_%H%M%S).jpg';if(a==='siren')return 'snapcmd SIREN 1; sleep 3; snapcmd SIREN 0';if(a==='reboot')return 'sync; sleep 1; reboot';return 'exit 0';}
-async function saveServices(){const kv={MDNS_ENABLE:$('cMdns').checked?'1':'0',ONVIF_ENABLE:$('cOnvif').checked?'1':'0',MQTT_BROKER:$('cMqtt').checked?$('cMqBroker').value.trim():'',MQTT_PORT:$('cMqPort').value||'1883',MQTT_TOPIC:$('cMqTopic').value.trim()||'lsccam',MQTT_USER:$('cMqUser').value.trim(),MQTT_PASS:$('cMqPass').value,BTN_SHORT:$('cBtnShort').value,BTN_LONG:$('cBtnLong').value};const bs=btnScript($('cBtnShort').value),bl=btnScript($('cBtnLong').value);const cmd=cfgCmd(kv)+"; printf '#!/bin/sh\\n"+bs+"\\n' > /etc/config/btn_short.sh; printf '#!/bin/sh\\n"+bl+"\\n' > /etc/config/btn_long.sh; chmod +x /etc/config/btn_short.sh /etc/config/btn_long.sh";try{await sh(cmd);toast('Services saved');}catch(e){toast('Error',false);}}
-async function loadSd(){try{const d=await api('/api/sd');$('rSd').textContent=d.detected?((d.total_mb/1024).toFixed(1)+' GB'):'not inserted';$('rSdFree').textContent=d.detected?(d.free_mb+' MB'):'—';}catch(e){}}
-async function fmtSd(){if(!confirm('Really format the SD card? All data will be erased.'))return;try{await fetch('/api/sd/format',{method:'POST'});toast('Formatting…');}catch(e){}}
-let allRecs=[];
-async function loadRecs(){
-  $('recList').innerHTML='<div class="muted">loading…</div>';
+all('[data-set]').forEach(e=>{
+  if(e.type==='range')e.oninput=()=>e.nextElementSibling.value=e.value;
+  e.onchange=async()=>{try{await save('/api/settings',{[e.dataset.set]:val(e)});toast('Saved');setTimeout(still,500);}catch(x){fail(x);loadSettings();}};
+});
+function seg(id,v){all('button',$(id)).forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));}
+all('#irSeg button').forEach(b=>b.onclick=async()=>{const v=b.dataset.v;seg('irSeg',v);try{await save('/api/settings',{vision_mode:0,ir_mode:v});toast('Saved');setTimeout(still,1500);}catch(e){fail(e);loadSettings();}});
+$('recOn').onchange=async()=>{const b=$('recOn'),on=b.checked;b.disabled=true;try{await sh("printf '"+(+on)+"' > /etc/config/rec_on");toast(on?'Motion is recorded':'Recording is off');}catch(e){fail(e);b.checked=!on;}b.disabled=false;status();};
+$('bTest').onclick=busy($('bTest'),async()=>{await api('/api/alarm/test',{});toast('Test sent');status();});
+async function loadEvents(){
+  const box=$('events');
   try{
-    const d=await api('/api/recordings');allRecs=d.recordings||[];
-    const days=[...new Set(allRecs.map(r=>(r.name.match(/^(\d{8})/)||[])[1]).filter(Boolean))].sort().reverse();
-    const sel=$('recDay');sel.innerHTML='<option value="">All days</option>'+days.map(x=>`<option value="${x}">${x.slice(6,8)}.${x.slice(4,6)}.</option>`).join('');
-    renderRecs();
-  }catch(e){
-    try{const d=await sh("find /mnt/DCIM/record -iname '*.mp4' 2>/dev/null | sort -r | head -50");const names=(d.output||'').trim().split('\n').filter(x=>x);$('recList').innerHTML=names.length?names.map(n=>`<div class="rec"><div class="nm">${n.split('/').pop()}</div></div>`).join(''):'<div class="muted">No clips yet.</div>';}
-    catch(e2){$('recList').innerHTML='<div class="muted">Could not load recordings.</div>';}
-  }
+    const o=await sh("grep 'REC start' /tmp/rec_daemon.log | tail -40"),t=o.split('\n').map(l=>(l.match(/\d\d:\d\d:\d\d/)||[])[0]).filter(Boolean).reverse();
+    box.replaceChildren(...(t.length?t.map(x=>el('div',{class:'item'},el('div',{},el('b',{},x)),el('small',{},'recording started\u2002'))):[el('div',{class:'empty'},'Nothing yet')]));
+  }catch(e){box.replaceChildren(el('div',{class:'empty'},e.message));}
 }
-function renderRecs(){
-  const day=$('recDay').value;let list=allRecs;if(day)list=list.filter(r=>r.name.startsWith(day));
-  if(!list.length){$('recList').innerHTML='<div class="muted">No clips. Turn on Motion recording.</div>';return;}
-  $('recList').innerHTML=list.map(r=>`<div class="rec"><div style="min-width:0"><div class="nm">${r.name}</div><div class="mt">${((r.size||0)/1048576).toFixed(1)} MB</div></div><div class="flex" style="flex:none;gap:10px"><button class="btn ghost sm" onclick="playClip('${r.url}')" title="Play">▶</button><a class="dl" href="${r.url}" download title="Download">⬇</a><button class="btn ghost sm" onclick="delClip('${r.name}')" title="Delete">🗑</button></div></div>`).join('');
+
+/* ---------- clips ---------- */
+let clips=[],shown=[],cur=-1;
+const pad=n=>String(n).padStart(2,'0');
+function parseClip(r){const n=r.name.split('/').pop(),m=n.match(/^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)(?:_\d+_\d+_(\d+))?/);
+  return{file:r.name,url:r.url.split('/').map(encodeURIComponent).join('/'),name:n,size:r.size,day:m?m[1]+'-'+m[2]+'-'+m[3]:'',time:m?m[4]+':'+m[5]+':'+m[6]:n,len:m&&m[7]?+m[7]:0};}
+function dayName(d){if(!d)return'Other';const x=new Date(d+'T12:00'),t=(st&&st.datetime||'').slice(0,10);if(d===t)return'Today';return x.toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'});}
+async function loadClips(){
+  const box=$('clips');if(!clips.length)box.replaceChildren(el('div',{class:'empty'},'Reading the card…'));
+  try{
+    if(!st)await status();
+    const d=await api('/api/recordings',undefined,30000);
+    clips=(d.recordings||[]).map(parseClip).sort((a,b)=>a.day+a.time<b.day+b.time?1:-1);
+    const days=[...new Set(clips.map(c=>c.day))],sel=$('day'),was=sel.value;
+    sel.replaceChildren(...days.map(x=>el('option',{value:x},dayName(x)+' ('+clips.filter(c=>c.day===x).length+')')));
+    sel.hidden=!days.length;if(days.includes(was))sel.value=was;
+    $('clipCount').textContent=d.sd_mounted?(clips.length>=200?'Last 200 clips':clips.length+(clips.length===1?' clip':' clips')):'No SD card';
+    const s=st&&st.sdcard;$('clipSpace').textContent=d.sd_mounted&&s?gb(s.free_mb)+' free. When the card is full, the oldest clips go first':'Clips need a card in the camera';
+    drawClips();
+  }catch(e){box.replaceChildren(el('div',{class:'empty'},e.message));}
 }
-async function delClip(name){if(!confirm('Delete '+name+'?'))return;try{await sh("find /mnt/DCIM/record -name '"+name.replace(/[^0-9A-Za-z_.-]/g,'')+"*' -delete 2>/dev/null");toast('Deleted');loadRecs();}catch(e){toast('Error',false);}}
-async function loadMotionLog(){
-  $('moLog').innerHTML='<div class="muted">loading…</div>';
-  try{const d=await sh("tail -30 /tmp/motion_event 2>/dev/null; echo '---'; grep -E 'motion ->|REC start|soft restart' /tmp/rec_daemon.log 2>/dev/null | tail -15");
-    const lines=(d.output||'').split('\n').map(x=>x.trim()).filter(x=>x&&x!=='---');
-    if(!lines.length){$('moLog').innerHTML='<div class="muted">No motion events yet. Wave at the camera.</div>';return;}
-    $('moLog').innerHTML=lines.slice(-30).reverse().map(l=>{const t=(l.match(/\d{1,2}:\d{2}:\d{2}/)||[l])[0];const rec=/REC|record|soft/.test(l);return `<div class="evt"><div class="ei">${rec?'⏺':'🏃'}</div><div><div class="et">${t}</div><div class="mt" style="font-size:11px;color:var(--mut)">${rec?'recording':'motion detected'}</div></div></div>`;}).join('');
-  }catch(e){$('moLog').innerHTML='<div class="muted">Could not load.</div>';}
+$('day').onchange=()=>{drawClips();$('clips').scrollTop=0;};
+function drawClips(){
+  shown=clips.filter(c=>c.day===$('day').value);
+  $('clips').replaceChildren(...(shown.length?shown.map((c,i)=>el('div',{class:'item'},
+    el('button',{class:'btn ico',onclick:()=>play(i),'aria-label':'Play '+c.time},icon('play')),
+    el('div',{style:'cursor:pointer',onclick:()=>play(i)},el('b',{},c.time),el('small',{},(c.len?c.len+' s, ':'')+(c.size/1048576).toFixed(1)+' MB')),
+    el('a',{class:'btn ico',href:c.url,download:c.name,'aria-label':'Download '+c.time},icon('down')),
+    el('button',{class:'btn ico',onclick:()=>delClip(c),'aria-label':'Delete '+c.time},icon('del')))):[el('div',{class:'empty'},'No clips. Recording is switched on under Motion.')]));
 }
-async function snapToSd(){try{const d=await sh("[ -f /tmp/sd_ready ] || { echo NOSD; exit; }; f=/mnt/DCIM/snap_$(date +%Y%m%d_%H%M%S).jpg; cp /tmp/snapshot.jpg \"$f\" 2>/dev/null && echo \"$f\" || echo FAIL");const o=(d.output||'').trim();if(o==='NOSD')toast('No SD card',false);else if(o==='FAIL'||!o)toast('Save failed',false);else toast('📷 saved to SD');}catch(e){toast('Error',false);}}
-async function scanWifi(){$('wifiList').innerHTML='<div class="muted" style="padding:8px 0">scanning…</div>';try{const d=await api('/api/wifi/scan');const n=d.networks||d||[];$('wifiList').innerHTML=(Array.isArray(n)?n:[]).slice(0,8).map(w=>`<div class="row" style="cursor:pointer" onclick="$('wSsid').value='${(w.ssid||'').replace(/'/g,'')}'"><div class="lbl"><b>${w.ssid||'?'}</b><span>${w.signal||w.rssi||''} ${w.security||''}</span></div><span class="muted">📶</span></div>`).join('')||'<div class="muted">nothing</div>';}catch(e){$('wifiList').innerHTML='<div class="muted">scan failed</div>';}}
-async function saveWifi(){const s=$('wSsid').value.trim();if(!s)return;try{await api('/api/wifi/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:`ssid=${encodeURIComponent(s)}&password=${encodeURIComponent($('wPass').value)}`});toast('WiFi saved (reboot needed)');}catch(e){toast('Error',false);}}
-async function ntp(){try{await fetch('/api/ntp',{method:'POST'});toast('Time synced');setTimeout(loadStatus,1500);}catch(e){}}
-async function savePass(){const p=$('newPass').value;if(p.length<4)return toast('Min 4 chars',false);try{await api('/api/password',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'password='+encodeURIComponent(p)});toast('Master password changed');$('newPass').value='';}catch(e){toast('Error',false);}}
-async function flashFw(){const f=$('fwFile').files[0];if(!f){toast('Pick a .bin file first',false);return;}if(f.size!==5242880){toast('That file is not valid firmware',false);return;}if(!confirm('Update firmware with '+f.name+'?\n\nThe camera will restart — do not power off.'))return;$('fwStatRow').style.display='';$('fwStat').textContent='updating… do not power off';try{const r=await fetch('/api/firmware',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});const d=await r.json().catch(()=>({}));if(r.ok&&d.status==='ok'){$('fwStat').textContent='✓ updated — restarting';toast('✓ '+(d.message||'flashed'));}else{$('fwStat').textContent='✗ '+(d.error||'failed');toast('✗ '+(d.error||'flash failed'),false);}}catch(e){$('fwStat').textContent='connection lost — the update may still be running, do not power off';toast('Upload error',false);}}
-async function reboot(){if(!confirm('Reboot the camera?'))return;try{await fetch('/api/reboot',{method:'POST'});toast('Rebooting…');}catch(e){}}
-async function runCmd(){const c=$('cmd').value.trim();if(!c)return;$('termOut').textContent='$ '+c+'\n…';try{const d=await sh(c);$('termOut').textContent='$ '+c+'\n'+(d.output||JSON.stringify(d));}catch(e){$('termOut').textContent='$ '+c+'\nerror';}}
-function copyRtsp(){const t=$('rtsp').textContent;try{navigator.clipboard.writeText(t);toast('RTSP copied');}catch(e){toast(t);}}
-/* ===== talk ===== */
-function linearToAlaw(pcm){let sign=(pcm&0x8000)>>8;if(sign)pcm=-pcm;if(pcm>32635)pcm=32635;let exp=7;for(let m=0x4000;(pcm&m)===0&&exp>0;exp--,m>>=1){}let mant=(pcm>>((exp===0)?4:(exp+3)))&0x0f;return (sign|(exp<<4)|mant)^0xD5;}
-function linearToUlaw(pcm){const BIAS=0x84,CLIP=32635;let sign=(pcm>>8)&0x80;if(sign)pcm=-pcm;if(pcm>CLIP)pcm=CLIP;pcm+=BIAS;let exp=7;for(let m=0x4000;(pcm&m)===0&&exp>0;exp--,m>>=1){}let mant=(pcm>>(exp+3))&0x0f;return (~(sign|(exp<<4)|mant))&0xff;}
-let talkWs=null,talkCtx=null,talkNode=null,talkStream=null,talking=false;
-function updateTalkBtn(){const b=$('talkBtn');if(!b)return;b.classList.toggle('on',talking);b.classList.toggle('danger',talking);}
-function cleanupTalk(){try{talkNode&&talkNode.disconnect();}catch(e){}try{talkCtx&&talkCtx.close();}catch(e){}try{talkStream&&talkStream.getTracks().forEach(t=>t.stop());}catch(e){}talkNode=talkCtx=talkStream=null;talking=false;updateTalkBtn();}
-function stopTalk(){try{talkWs&&talkWs.close();}catch(e){}talkWs=null;cleanupTalk();}
-async function toggleTalk(){
-  if(talking||talkWs){stopTalk();toast('Talk stopped');return;}
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){toast('Mic needs HTTPS or a browser flag',false);return;}
-  try{talkStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}catch(e){toast('Mic blocked: '+e.name,false);return;}
-  talkWs=new WebSocket('ws://'+location.hostname+':8189/');talkWs.binaryType='arraybuffer';
-  talkWs.onopen=()=>{try{talkCtx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:8000});}catch(e){toast('AudioContext 8k failed',false);stopTalk();return;}
-    const src=talkCtx.createMediaStreamSource(talkStream);talkNode=talkCtx.createScriptProcessor(512,1,1);const mute=talkCtx.createGain();mute.gain.value=0;const enc=(location.hash==='#alaw')?linearToAlaw:linearToUlaw;
-    talkNode.onaudioprocess=ev=>{if(!talkWs||talkWs.readyState!==1)return;const f=ev.inputBuffer.getChannelData(0),out=new Uint8Array(f.length);for(let i=0;i<f.length;i++){let s=f[i];s=s<-1?-1:(s>1?1:s);s=s<0?s*32768:s*32767;out[i]=enc(s|0);}try{talkWs.send(out.buffer);}catch(e){}};
-    src.connect(talkNode);talkNode.connect(mute);mute.connect(talkCtx.destination);talking=true;updateTalkBtn();toast('🎤 Talking — tap again to stop');};
-  talkWs.onclose=()=>cleanupTalk();talkWs.onerror=()=>{toast('Talk failed (port 8189)',false);cleanupTalk();};
+async function delClip(c){
+  if(!await ask('Delete this clip?',dayName(c.day)+' '+c.time,'Delete',true))return;
+  try{await api('/api/recordings/delete',{file:c.file});const top=$('clips').scrollTop;clips=clips.filter(x=>x!==c);toast('Deleted');await loadClips();$('clips').scrollTop=top;}catch(e){fail(e);}
 }
-function setBtn(b,on,onT,offT){if(!b)return;b.classList.toggle('on',on);b.textContent=on?onT:offT;}
-function toggleLive(){liveOn=!liveOn;const b=$('liveBtn'),im=$('live');if(liveOn){im.src='/mjpeg';setBtn(b,true,'⏸','▶');toast('Live stream on');}else{setBtn(b,false,'⏸','▶');snap();toast('Snapshot mode');}}
-function fullLive(){const el=$('live');const fn=el.requestFullscreen||el.webkitRequestFullscreen||el.webkitEnterFullscreen;if(fn)try{fn.call(el);}catch(e){}}
-function saveFrame(){const a=document.createElement('a');a.href='/snapshot.jpg?t='+Date.now();a.download='snapshot_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove();toast('⬇ frame saved');}
-async function testMotion(){try{await fetch('/api/alarm/test',{method:'POST'});toast('🎯 motion test triggered');}catch(e){toast('Error',false);}}
-function playClip(u){const v=$('clipPlayer');v.src=u;v.style.display='';try{v.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){}v.play().catch(()=>{});}
-async function loadLogs(){const o=$('logOut');o.style.display='';o.textContent='loading…';try{const d=await sh("echo '== recorder =='; tail -15 /tmp/rec_daemon.log 2>/dev/null; echo; echo '== system =='; tail -20 /var/log/messages 2>/dev/null");o.textContent=(d.output||'(empty)');}catch(e){o.textContent='error';}}
-loadStatus();
-setTimeout(loadSettings,400);
-setTimeout(loadSd,1000);
-setTimeout(loadNetwork,1700);
-setTimeout(snap,2200);
-setTimeout(recStatus,3000);
-setInterval(loadStatus,6000);
-setInterval(recStatus,20000);
+function play(i){if(i<0||i>=shown.length)return;cur=i;const c=shown[i],v=$('video');if(live)setLive(false);$('plT').textContent=dayName(c.day)+' '+c.time;$('plDown').href=c.url;$('plDown').download=c.name;$('plPrev').disabled=i===0;$('plNext').disabled=i===shown.length-1;v.src=c.url;if(!$('player').open)$('player').showModal();v.play().catch(()=>{});}
+$('plPrev').onclick=()=>play(cur-1);$('plNext').onclick=()=>play(cur+1);$('plX').onclick=()=>$('player').close();
+$('player').onclose=()=>{const v=$('video');v.pause();v.removeAttribute('src');v.load();};
+$('video').onerror=()=>{if($('player').open&&$('video').getAttribute('src'))toast('This clip cannot be played',true);};
+$('player').onclick=e=>{if(e.target===$('player'))$('player').close();};
+
+/* ---------- network ---------- */
+async function loadNetwork(){
+  try{const [c,h]=[await api('/api/config'),await api('/api/hostname')];
+    $('hName').value=h.hostname;$('hLocal').textContent='http://'+h.hostname.toLowerCase()+'.local:81';
+    $('ip').value=c.STATIC_IP||'';ipMode(c.STATIC_IP?'static':'dhcp');$('ipSeg').dataset.saved=c.STATIC_IP?'static':'dhcp';
+  }catch(e){fail(e);}
+}
+function ipMode(m){seg('ipSeg',m);$('ipForm').hidden=m!=='static';}
+all('#ipSeg button').forEach(b=>b.onclick=async()=>{const m=b.dataset.v;ipMode(m);if(m==='static'){if(!$('ip').value&&st)$('ip').value=st.wifi.ip||'';$('ip').focus();return;}
+  if($('ipSeg').dataset.saved==='dhcp')return;
+  try{await api('/api/config',{STATIC_IP:''});$('ipSeg').dataset.saved='dhcp';offerReboot('The router assigns the address after a restart.');}catch(e){fail(e);}});
+onSubmit('ipForm',async()=>{const v=$('ip').value.trim();await api('/api/config',{STATIC_IP:v});$('ipSeg').dataset.saved='static';offerReboot('The camera will be at http://'+v+':81 after a restart.');});
+async function offerReboot(t){if(await ask('Restart now?',t,'Restart'))reboot();}
+onSubmit('hostForm',async()=>{const n=$('hName').value.trim();await api('/api/hostname',{hostname:n});toast('Name saved');status();loadNetwork();});
+$('bScan').onclick=busy($('bScan'),async()=>{
+  const box=$('nets');box.hidden=false;$('wifiForm').hidden=false;box.replaceChildren(el('div',{class:'empty'},'Searching…'));
+  try{
+    const d=await api('/api/wifi/scan',undefined,30000),best={};
+    (d.networks||[]).forEach(n=>{if(!best[n.ssid]||best[n.ssid]<n.signal)best[n.ssid]=n.signal;});
+    const l=Object.entries(best).sort((a,b)=>b[1]-a[1]);
+    box.replaceChildren(...(l.length?l.map(([s,q])=>el('button',{class:'item',type:'button',onclick:()=>{$('wSsid').value=s;$('wPass').value='';$('wPass').focus();}},el('div',{},el('b',{},s)),el('small',{},q+' dBm\u2002'))):[el('div',{class:'empty'},'No network found')]));
+  }catch(e){box.replaceChildren(el('div',{class:'empty'},e.message));}
+});
+onSubmit('wifiForm',async()=>{
+  const s=$('wSsid').value.trim(),o=$('wState'),set=(t,c)=>{o.textContent=t;o.className='state '+(c||'');};
+  if(!await ask('Connect to "'+s+'"?','The camera leaves the current network. You may have to find it under a new address.','Connect'))return;
+  await api('/api/wifi/save',{ssid:s,password:$('wPass').value});set('Trying the new network…','warn');
+  for(let i=0;i<30;i++){await sleep(4000);let r='';try{r=await sh('cat /tmp/wifi_result',5000);}catch(e){continue;}
+    if(r==='ok'){set('Connected','ok');$('wPass').value='';status();return;}
+    if(r==='failed'){set('Did not work, back in the old network','bad');status();return;}}
+  set('No answer. The camera may have a new address, look into your router.','warn');
+});
+
+/* ---------- services ---------- */
+async function loadConfig(){
+  try{const c=await api('/api/config');
+    all('[data-conf]').forEach(e=>{const k=e.dataset.conf,v=c[k];if(e.type==='checkbox')e.checked=k==='ONVIF_ENABLE'?v==='1':v!=='0';else e.value=v||(k==='BTN_LONG'?'reboot':'chime');});
+    $('mHost').value=c.MQTT_BROKER;$('mPort').value=c.MQTT_PORT||1883;$('mTopic').value=c.MQTT_TOPIC||'lsccam';$('mUser').value=c.MQTT_USER;$('mPass').value='';$('mPass').placeholder=c.MQTT_PASS_SET?'saved, unchanged':'';
+    const m=$('mState');m.textContent=c.MQTT_BROKER?(c.mqtt_running?'Running':'Not running'):'Off';m.className='state '+(c.MQTT_BROKER?(c.mqtt_running?'ok':'bad'):'');
+    hint();$('mdnsName').textContent=(st&&st.hostname?st.hostname.toLowerCase()+'.local, ':'')+'mDNS';
+  }catch(e){fail(e);}
+}
+const hint=()=>$('mHint').textContent='Motion: '+($('mTopic').value||'lsccam')+'/motion (ON, OFF). State: '+($('mTopic').value||'lsccam')+'/status. Leave the server empty to switch MQTT off.';
+$('mTopic').oninput=hint;
+all('[data-conf]').forEach(e=>e.onchange=async()=>{try{await save('/api/config',{[e.dataset.conf]:val(e)});toast('Saved');}catch(x){fail(x);loadConfig();}});
+onSubmit('mqttForm',async()=>{const d={MQTT_BROKER:$('mHost').value.trim(),MQTT_PORT:$('mPort').value||1883,MQTT_TOPIC:$('mTopic').value.trim()||'lsccam',MQTT_USER:$('mUser').value.trim()};if($('mPass').value||!d.MQTT_USER)d.MQTT_PASS=$('mPass').value;await save('/api/config',d);toast('Saved');await sleep(2500);await loadConfig();});
+
+/* ---------- system ---------- */
+async function waitBack(title,text){
+  $('waitT').textContent=title;$('waitP').textContent=text;const d=$('wait');d.oncancel=e=>e.preventDefault();if(!d.open)d.showModal();if(live)setLive(false);
+  const before=st?st.uptime_sec:1e9;await sleep(12000);
+  for(let i=0;i<60;i++){let s=null;try{s=await api('/api/status',undefined,5000);}catch(e){}
+    if(s&&s.uptime_sec<before){location.reload();return;}
+    await sleep(3000);}
+  $('waitP').textContent='The camera has not come back yet. It may have a new address. Do not cut the power, reload this page in a few minutes.';
+}
+async function reboot(){try{await api('/api/reboot',{});}catch(e){if(e.message!=='The camera does not answer'){fail(e);return;}}waitBack('Restarting','The page reloads when the camera is back.');}
+$('bReboot').onclick=async()=>{if(await ask('Restart the camera?','The picture is gone for about a minute.','Restart'))reboot();};
+$('bNtp').onclick=busy($('bNtp'),async()=>{await api('/api/ntp',{});await sleep(3000);await status();toast('Clock set');});
+$('bFormat').onclick=busy($('bFormat'),async()=>{if(!await ask('Erase the SD card?','All clips and pictures on it will be lost.','Erase',true))return;toast('Erasing…');await api('/api/sd/format',{},120000);toast('The card is empty');clips=[];status();});
+onSubmit('passForm',async()=>{const p=$('pass').value;if(p.length<6)throw new Error('At least 6 characters');await api('/api/password',{password:p});$('pass').value='';await ask('Password changed','The browser will now ask for the new one. The user is root.',null);location.reload();});
+$('bLogs').onclick=busy($('bLogs'),async()=>{const o=$('logs');if(!o.hidden){o.hidden=true;$('bLogs').textContent='Show';return;}o.textContent=await sh("echo '== recorder'; tail -15 /tmp/rec_daemon.log; echo; echo '== RTSP'; tail -5 /tmp/rtsp_mon.log; echo; echo '== system'; tail -25 /var/log/messages");o.hidden=false;$('bLogs').textContent='Hide';});
+onSubmit('shForm',async()=>{const c=$('cmd').value.trim(),o=$('shOut');if(!c)return;o.hidden=false;o.textContent='$ '+c+'\n…';try{o.textContent='$ '+c+'\n'+(await sh(c,60000));}catch(e){o.textContent='$ '+c+'\n'+e.message;}});
+
+let uploading=false;
+addEventListener('beforeunload',e=>{if(uploading){e.preventDefault();e.returnValue='';}});
+$('bFw').onclick=()=>{$('fwFile').value='';$('fwFile').click();};
+$('fwFile').onchange=async()=>{
+  const f=$('fwFile').files[0];if(!f)return;
+  if(f.size!==5242880){fail(new Error('This is not a firmware file. It must have exactly 5 MB (mtd7_….bin)'));return;}
+  if(await ask('Update the firmware?',f.name+'\n\nIt takes about two minutes. Do not cut the power of the camera and leave this page open.','Update'))upload(f,false);
+};
+function upload(f,force){
+  const bar=$('fwBar'),txt=$('fwTxt'),x=new XMLHttpRequest();$('fwBox').hidden=false;$('bFw').disabled=uploading=true;bar.value=0;txt.textContent='Sending…';if(live)setLive(false);
+  const end=m=>{uploading=false;$('bFw').disabled=false;if(m){txt.textContent=m;bar.value=0;}};
+  x.upload.onprogress=e=>{bar.value=e.loaded/e.total*100;if(e.loaded===e.total){bar.removeAttribute('value');txt.textContent='Writing and checking. Do not cut the power.';}};
+  x.onload=async()=>{let d={};try{d=JSON.parse(x.responseText);}catch(e){}
+    if(x.status===200&&d.status==='ok'){end('Written and checked. Restarting…');waitBack('Update done','The firmware is written and checked. The page reloads when the camera is back.');return;}
+    end(d.error||('Error '+x.status));
+    if(d.code==='unlabeled'&&await ask('Continue anyway?',d.error+'.\n\nFirmware f77d9d1 and older has no label. Continue only if this file is from our Releases page for this camera. A wrong file leaves the camera dead.','Write it anyway',true))upload(f,true);
+    else if(!d.code)toast(d.error||'The update failed',true);};
+  x.onerror=()=>{end('The connection was lost. The update may still be running, do not cut the power.');toast('Connection lost',true);};
+  x.open('POST','/api/firmware'+(force?'?force=1':''));x.setRequestHeader('Content-Type','application/octet-stream');x.send(f);
+}
+
+/* ---------- start ---------- */
+status().then(()=>show(location.hash.slice(1)));
+still();
+setInterval(()=>{if(!document.hidden&&!uploading&&!$('wait').open)status();},6000);
+setInterval(()=>{if(!uploading)still();},2500);
 </script>
 </body>
 </html>

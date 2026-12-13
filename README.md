@@ -9,7 +9,8 @@ installation.
 
 ## What it does
 
-- **WebUI** on port 81: live picture, settings, recordings, logs, firmware update over WiFi
+- **WebUI** on port 81 for computer and phone, light and dark: live picture, settings, recordings, logs, firmware
+  update over WiFi
 - **RTSP** `rtsp://CAMERA_IP:554/main_ch`, 1080p H.264, 15 fps by day and 10 fps at night
 - **Motion detection** with recording to the SD card, oldest clips are deleted when the card is full
 - **Two-way audio** from the WebUI, automatic IR night mode
@@ -20,8 +21,9 @@ installation.
 ## Supported cameras
 
 Bundle `HT_IPC280KS2_GNA_TUYA_AK3918AV130L` with Linux 4.4.302 of 14 November 2025, vendor version 6.2802.61.133.
-The SD card checks the bundle, the kernel and the flash layout and writes nothing to a different camera. **The WebUI
-update and the recovery kit trust you:** never put this firmware on another model, it would not start any more.
+The SD card checks the bundle, the kernel and the flash layout and writes nothing to a different camera. The WebUI
+refuses an image made for another model (images up to `f77d9d1` carry no label, it asks). **The recovery kit trusts
+you:** never put this firmware on another model, it would not start any more.
 
 ## Download
 
@@ -41,10 +43,11 @@ The firmware image contains software of the camera manufacturer. It is meant onl
 Use the camera only in a network you trust and never forward its ports to the internet.
 
 - The default login is `root` / `LSCActionCam`. Change it in the WebUI.
-- The same password protects telnet (23) and FTP (21). Both give full access to the camera.
+- The same password protects two-way audio (8189), telnet (23) and FTP (21). The last two give full access to the
+  camera. Telnet can be switched off under *Services*.
 - Forgotten password: hold the button on the camera for 15 seconds. The login is then the default one again.
 - The live picture needs **no password**: RTSP, `/mjpeg`, `/live.mjpg` and `/snapshot.jpg` are open to everyone in the
-  network. So are ONVIF and the two-way audio port (8189). Settings, recordings and the shell need the password.
+  network. So is ONVIF. Settings, recordings, talking and the shell need the password.
 - Everything is unencrypted HTTP.
 
 ## Build it yourself

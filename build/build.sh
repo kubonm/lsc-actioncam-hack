@@ -43,6 +43,9 @@ cc "$T/local/sendsock"        sendsock.c      -O2 -static
 cc "$T/local/snap_send"       snap_send.c     -Os -static -no-pie
 cc "$T/local/mtd_update"      mtd_update.c    -O2 -static -no-pie
 cc "$T/lib/libsnap_hook.so"   snap_hook.c     -shared -fPIC -O2 -DTALK_AUDIO -lpthread
+# musl renames time(), stat() and others to *_time64. uClibc has no such symbols and the first call
+# would silently kill a thread of the camera application.
+"${CROSS}readelf" -W --dyn-syms "$T/lib/libsnap_hook.so" | grep -E 'UND +[^ ]*time64' && die "snap_hook.c uses a function that does not exist on the camera"
 ln -s /lib/libc.so.0 "$T/lib/libc.so"         # the hook is linked against musl, runs on uClibc
 
 # --- vendor scripts and settings
@@ -77,8 +80,12 @@ echo "$VER" > "$T/local/fw_version"
 # --- image
 mksquashfs "$T" "$WORK/img" -comp xz -b 131072 -noappend -all-root -quiet -no-progress >/dev/null
 USED=$(stat -c %s "$WORK/img")
-[ "$USED" -le $SIZE ] || die "image too big: $USED of $SIZE bytes"
-head -c $((SIZE - USED)) /dev/zero | tr '\000' '\377' >> "$WORK/img"
+[ "$USED" -le $((SIZE - 64)) ] || die "image too big: $USED of $((SIZE - 64)) bytes"
+# The last 64 bytes say which camera the image is for; camweb checks them before an update.
+LABEL="LSCFW1 $(cat "$T/share/BUNDLE") $VER "
+[ ${#LABEL} -le 64 ] || die "label too long: $LABEL"
+{ head -c $((SIZE - USED - 64)) /dev/zero | tr '\000' '\377'; printf '%-64s' "$LABEL"; } >> "$WORK/img"
+[ "$(stat -c %s "$WORK/img")" = $SIZE ] || die "wrong image size"
 unsquashfs -q -d "$WORK/check" "$WORK/img" >/dev/null
 diff -r --no-dereference "$T" "$WORK/check" || die "the image does not unpack to what was packed"
 mkdir -p out

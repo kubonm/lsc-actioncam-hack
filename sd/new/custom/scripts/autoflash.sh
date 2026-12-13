@@ -71,14 +71,17 @@ WPASS="$(ini_get passphrase)"
 log "wifi from factory ini: ssid='$WSSID' passlen=$(printf '%s' "$WPASS" | wc -c)"
 [ -n "$WSSID" ] || log "WARN: ssid empty in _ak39_factory.ini (camera may not join wifi after flash)"
 
+# cam.conf is read by a shell: single quotes, so that $ ` " \ in a password stay as they are
+sq(){ printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
 # --- build the installed cam.conf: wifi (from factory ini) + one-shot chime ---
 {
 cat <<CAMHEAD
 # AUTO-GENERATED during onboarding. Edit WiFi ONLY in _ak39_factory.ini.
 HOSTNAME=lscactioncam
 TIMEZONE=CET-1CEST,M3.5.0,M10.5.0/3
-WIFI_SSID="$WSSID"
-WIFI_PASS="$WPASS"
+WIFI_SSID=$(sq "$WSSID")
+WIFI_PASS=$(sq "$WPASS")
 STATIC_IP=
 DNS_FALLBACK=1.1.1.1
 MDNS_ENABLE=1

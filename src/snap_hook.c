@@ -140,7 +140,6 @@ static volatile int g_md_sens = 3;      /* 0..4 (higher = more sensitive) */
 static volatile int g_rec_on = 0;       /* record_switch */
 static volatile int g_rec_mode = 0;     /* 0 = event(motion), 1 = continuous */
 static volatile int g_rec_gate = 0;     /* 1 = motion-gate the native recorder (stop continuous, record on motion) */
-static volatile long g_rec_until = 0;   /* epoch until which motion recording runs */
 static volatile int g_hook_recording = 0;
 static volatile int g_current_is_night = 0;
 static volatile int g_ir_mute_frames = 0; /* skip MD for N frames after IR day/night switch */
@@ -613,7 +612,6 @@ static void motion_record_kick(void) {
 static void apply_record_state(void) {
     /* No native call at init (recorder may not be ready). Motion drives recording. */
     g_hook_recording = 0;
-    g_rec_until = 0;
     log_hook("motion-gated recording armed (idle)");
 }
 
@@ -673,7 +671,6 @@ static void *motion_worker(void *arg) {
     read_sw_settings();
     g_rec_gate = read_rec_gate();
     g_hook_recording = 0;
-    g_rec_until = 0;
 
     /* Recording intent (native record funcs can't be driven from our pthread in decloud):
        - OFF                : record_switch=0                      -> nothing
@@ -705,17 +702,6 @@ static void *motion_worker(void *arg) {
             if (rec_armed()) { log_hook("force_rec: simulating motion"); motion_record_kick(); }
         }
 
-        /* stop a motion burst after 60s with no new motion */
-        if (g_hook_recording && g_rec_until > 0 && (long)time(NULL) >= g_rec_until) {
-#ifdef ALARM_REC
-            native_alarm_stop(0);   /* no tuya_stop_storage: cloud path, unused in decloud */
-#else
-            native_manual_stop(0);
-#endif
-            g_hook_recording = 0;
-            g_rec_until = 0;
-            log_hook("motion event recording STOPPED (clip saved)");
-        }
 
         if (!g_md_on && !rec_armed()) { have = 0; continue; }
         if (g_ir_mute_frames > 0) { g_ir_mute_frames--; have = 0; continue; } /* settle after IR switch */
@@ -754,46 +740,59 @@ static void *motion_worker(void *arg) {
     return NULL;
 }
 
+/* Settings that anyka_ipc does not know about. After every recording it writes its whole settings
+   file again from memory, with the values from its own start, so changes made in the WebUI were
+   lost with the next motion. camweb therefore keeps them in WEBUI_INI, which wins over the ini. */
+#define SW_INI    "/etc/config/_ht_sw_settings.ini"
+#define WEBUI_INI "/etc/config/webui_settings.ini"
+struct saved { int flip, mirror, bright, contr, sharp, wdr, spk; };
+static int read_saved(struct saved *r) {
+    static const char *const files[2] = { SW_INI, WEBUI_INI };
+    struct saved d = { 0, 0, -1, -1, -1, 0, -1 };
+    int found = 0;
+    *r = d;
+    for (int i = 0; i < 2; i++) {
+        FILE *f = fopen(files[i], "r");
+        if (!f) continue;
+        found = 1;
+        char line[128]; int v;
+        while (fgets(line, sizeof(line), f)) {
+            if (sscanf(line, " flip = %d", &v)==1) r->flip=v;
+            else if (sscanf(line, " mirror = %d", &v)==1) r->mirror=v;
+            else if (sscanf(line, " brightness = %d", &v)==1) r->bright=v;
+            else if (sscanf(line, " contrast = %d", &v)==1) r->contr=v;
+            else if (sscanf(line, " sharp = %d", &v)==1) r->sharp=v;
+            else if (sscanf(line, " wdr_switch = %d", &v)==1) r->wdr=v;
+            else if (i == 1 && sscanf(line, " speak_vol = %d", &v)==1) r->spk=v;
+        }
+        fclose(f);
+    }
+    return found;
+}
+
 /* Re-apply saved image settings at boot: the native ignores the flip/mirror/etc. ini
    keys on startup, so the hook reads them and calls the native codec setters directly. */
 static void apply_saved_image_settings(void) {
-    FILE *f = fopen("/etc/config/_ht_sw_settings.ini", "r");
-    if (!f) return;
-    char line[128];
-    int flip=0, mirror=0, bright=-1, contr=-1, sharp=-1, wdr=0;
-    while (fgets(line, sizeof(line), f)) {
-        int v;
-        if (sscanf(line, " flip = %d", &v)==1) flip=v;
-        else if (sscanf(line, " mirror = %d", &v)==1) mirror=v;
-        else if (sscanf(line, " brightness = %d", &v)==1) bright=v;
-        else if (sscanf(line, " contrast = %d", &v)==1) contr=v;
-        else if (sscanf(line, " sharp = %d", &v)==1) sharp=v;
-        else if (sscanf(line, " wdr_switch = %d", &v)==1) wdr=v;
-    }
-    fclose(f);
-    g_want_flip = flip; g_want_mirror = mirror;
-    apply_fm(flip, mirror);
-    if (bright>=0) vc_bright(bright);
-    if (contr>=0) vc_contr(contr);
-    if (sharp>=0) vc_sharp(sharp);
-    ipc_wdr(wdr);
+    struct saved r;
+    if (!read_saved(&r)) return;
+    g_want_flip = r.flip; g_want_mirror = r.mirror;
+    apply_fm(r.flip, r.mirror);
+    if (r.bright>=0) vc_bright(r.bright);
+    if (r.contr>=0) vc_contr(r.contr);
+    if (r.sharp>=0) vc_sharp(r.sharp);
+    if (r.spk>=0 && r.spk<=100) g_talk_vol = r.spk;
+    ipc_wdr(r.wdr);
     log_hook("applied saved image settings at boot (flip/mirror/bright/contrast/sharp/wdr)");
 }
 
 /* Read saved flip/mirror from the ini and apply just the orientation (cheap, idempotent). */
 static void apply_orientation(void) {
-    FILE *f = fopen("/etc/config/_ht_sw_settings.ini", "r");
-    if (!f) return;
-    char line[128]; int flip = 0, mirror = 0, v;
-    while (fgets(line, sizeof(line), f)) {
-        if (sscanf(line, " flip = %d", &v) == 1) flip = v;
-        else if (sscanf(line, " mirror = %d", &v) == 1) mirror = v;
-    }
-    fclose(f);
-    g_cur_flip = flip; g_cur_mirror = mirror;
-    apply_fm(flip, mirror);
+    struct saved r;
+    if (!read_saved(&r)) return;
+    g_cur_flip = r.flip; g_cur_mirror = r.mirror;
+    apply_fm(r.flip, r.mirror);
     static int logn = 0;
-    if (logn < 4) { char b[48]; snprintf(b,sizeof(b),"orient apply flip=%d mirror=%d",flip,mirror); log_hook(b); logn++; }
+    if (logn < 4) { char b[48]; snprintf(b,sizeof(b),"orient apply flip=%d mirror=%d",r.flip,r.mirror); log_hook(b); logn++; }
 }
 /* The native video pipeline re-inits flip/mirror on boot and on ISP (day/night) switches,
    so re-apply orientation continuously; full image settings a few times after settle. */
@@ -1116,8 +1115,31 @@ static int recv_full(int fd, void *buf, int n) {
     int got=0; while (got<n){ int r=recv(fd,(char*)buf+got,n-got,0); if(r<=0) return r; got+=r; } return got;
 }
 
+/* Only who knows the WebUI password may use the speaker: camweb (POST /api/talk) writes a
+   one-time ticket, the browser opens ws://camera:8189/?t=<ticket>. Used once; camweb deletes it
+   after 30 s. No time() or fstat() here: the musl headers turn them into *_time64 symbols, which
+   uClibc on the camera does not have, and the first call kills the thread. */
+#define TALK_TICKET "/tmp/talk_ticket"
+static int talk_allowed(const char *req) {
+    char t[40] = {0}; int i, diff = 0;
+    const char *p = strstr(req, "/?t=");
+    const char *eol = strstr(req, "\r\n");
+    if (!p || !eol || p > eol || strlen(p + 4) < 32) return 0;
+    int fd = open(TALK_TICKET, O_RDONLY);
+    if (fd < 0) return 0;
+    int n = read(fd, t, 32);
+    close(fd);
+    if (n != 32) return 0;
+    for (i = 0; i < 32; i++) diff |= t[i] ^ p[4 + i];
+    if (diff) return 0;
+    unlink(TALK_TICKET);
+    return 1;
+}
+
 static void talk_session(int cfd) {
     char req[1536]; int rn=0, r;
+    struct timeval t0 = { 5, 0 };                       /* one client at a time: nobody may block the rest */
+    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &t0, sizeof(t0));
     while (rn < (int)sizeof(req)-1) {
         r = recv(cfd, req+rn, sizeof(req)-1-rn, 0);
         if (r<=0) return;
@@ -1126,6 +1148,12 @@ static void talk_session(int cfd) {
     }
     char key[128];
     if (!hdr_find(req, "Sec-WebSocket-Key", key, sizeof(key))) return;
+    if (!talk_allowed(req)) {
+        static const char no[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send(cfd, no, sizeof(no) - 1, MSG_NOSIGNAL);
+        log_hook("TALK: refused, no valid ticket");
+        return;
+    }
 
     char cat[192]; snprintf(cat,sizeof(cat),"%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key);
     unsigned char dig[20]; sha1((unsigned char*)cat, strlen(cat), dig);

@@ -16,6 +16,9 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
+#include <ctype.h>
+#include <glob.h>
+#include <signal.h>
 
 #define PORT 81
 #define BUFFER_SIZE 16384
@@ -49,22 +52,58 @@ static void url_decode(char *s) {
     *d = '\0';
 }
 
-/* Write /etc/config/wpa_supplicant.conf from SSID/pass and reload Wi-Fi (STA) */
-static void apply_wifi_sta(const char *ssid, const char *pass) {
-    FILE *f = fopen("/etc/config/wpa_supplicant.conf", "w");
-    if (f) {
-        fprintf(f, "ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\nnetwork={\n    ssid=\"%s\"\n    scan_ssid=1\n", ssid);
-        if (pass && strlen(pass) > 0)
-            fprintf(f, "    key_mgmt=WPA-PSK\n    psk=\"%s\"\n}\n", pass);
-        else
-            fprintf(f, "    key_mgmt=NONE\n}\n");
-        fclose(f);
+/* Value of a request header, "" if missing. Looks only at the header part. */
+static int req_header(const char *req, const char *name, char *out, int max) {
+    const char *end = strstr(req, "\r\n\r\n"), *p = req;
+    int nl = strlen(name);
+    out[0] = 0;
+    while ((p = strstr(p, "\r\n")) && (!end || p < end)) {
+        p += 2;
+        if (strncasecmp(p, name, nl) == 0 && p[nl] == ':') {
+            p += nl + 1;
+            while (*p == ' ') p++;
+            int n = strcspn(p, "\r\n");
+            snprintf(out, max, "%.*s", n, p);
+            return 1;
+        }
     }
-    /* Reload: try live reconfigure, else restart wpa_supplicant, then renew DHCP */
-    system("wpa_cli -i wlan0 reconfigure >/dev/null 2>&1 || "
-           "(killall wpa_supplicant 2>/dev/null; sleep 1; "
-           "wpa_supplicant -Dnl80211 -i wlan0 -c /etc/config/wpa_supplicant.conf -B); "
-           "(sleep 3; udhcpc -i wlan0 -b -R >/dev/null 2>&1) &");
+    return 0;
+}
+
+/* The browser sends the saved login with every request to the camera, also with one made by a
+   foreign web page. Such a request carries the Origin of that page. */
+static int cross_site(const char *req) {
+    char origin[256], host[256];
+    if (!req_header(req, "Origin", origin, sizeof(origin))) return 0;   /* same page GET, curl, scripts */
+    req_header(req, "Host", host, sizeof(host));
+    char *h = strstr(origin, "://");
+    return !h || strcasecmp(h + 3, host) != 0;
+}
+
+/* Form field from a urlencoded body: 1 = present (value may be empty) */
+static int form_field(const char *body, const char *key, char *out, int max) {
+    int kl = strlen(key);
+    out[0] = 0;
+    for (const char *p = body; p && *p; p = strchr(p, '&') ? strchr(p, '&') + 1 : NULL) {
+        if (strncmp(p, key, kl) != 0 || p[kl] != '=') continue;
+        char raw[1024];
+        snprintf(raw, sizeof(raw), "%.*s", (int)strcspn(p + kl + 1, "&\r\n"), p + kl + 1);
+        url_decode(raw);
+        snprintf(out, max, "%s", raw);
+        return 1;
+    }
+    return 0;
+}
+
+static void json_esc(const char *in, char *out, int max) {
+    int o = 0;
+    for (; *in && o < max - 7; in++) {
+        unsigned char c = *in;
+        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = c; }
+        else if (c < 32) o += snprintf(out + o, max - o, "\\u%04x", c);
+        else out[o++] = c;
+    }
+    out[o] = 0;
 }
 
 /* One master password: sync Linux root (telnet/FTP) shadow with the WebUI password */
@@ -142,8 +181,6 @@ static void send_response(int fd, int code, const char *status, const char *type
              "HTTP/1.1 %d %s\r\n"
              "Content-Type: %s\r\n"
              "Content-Length: %d\r\n"
-             "Access-Control-Allow-Origin: *\r\n"
-             "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
              "Connection: close\r\n\r\n",
              code, status, type, len);
     write(fd, header, strlen(header));
@@ -419,14 +456,6 @@ static void handle_status(int fd) {
         }
     }
 
-    /* Ambient Light Sensor ADC */
-    int light_adc = 1800;
-    f = fopen("/sys/bus/iio/devices/iio:device0/in_voltage0_raw", "r");
-    if (f) {
-        fscanf(f, "%d", &light_adc);
-        fclose(f);
-    }
-
     /* Motion detection active status */
     int motion_detected = 0;
     struct stat mst;
@@ -455,6 +484,18 @@ static void handle_status(int fd) {
     { FILE *vf = fopen("/usr/local/fw_version", "r");
       if (!vf) vf = fopen("/etc/config/fw_version", "r");
       if (vf) { if (fgets(fwver, sizeof(fwver), vf)) { char *nl = strchr(fwver, '\n'); if (nl) *nl = 0; } fclose(vf); } }
+    /* Motion recording: switched on? Is a clip being written right now? */
+    int rec_on = 0, rec_active = 0;
+    f = fopen("/etc/config/rec_on", "r");
+    if (f) { fscanf(f, "%d", &rec_on); fclose(f); }
+    glob_t g;
+    if (sd_mounted && glob("/mnt/DCIM/.record_tmp/*.mp4", 0, NULL, &g) == 0) {
+        for (size_t i = 0; i < g.gl_pathc; i++)
+            if (stat(g.gl_pathv[i], &mst) == 0 && labs((long)(now - mst.st_mtime)) <= 8) rec_active = 1;
+        globfree(&g);
+    }
+    char ssid_j[140], host_j[140];
+    json_esc(ssid, ssid_j, sizeof(ssid_j)); json_esc(hostname, host_j, sizeof(host_j));
     char json[2048];
     snprintf(json, sizeof(json),
              "{"
@@ -470,18 +511,18 @@ static void handle_status(int fd) {
              "\"ram\":{\"total_kb\":%ld,\"used_kb\":%ld,\"free_kb\":%ld,\"avail_kb\":%ld,\"usage_pct\":%d},"
              "\"wifi\":{\"ssid\":\"%s\",\"signal_dbm\":%d,\"ip\":\"%s\",\"mac\":\"%s\"},"
              "\"sdcard\":{\"detected\":%s,\"mounted\":%s,\"total_mb\":%ld,\"used_mb\":%ld,\"free_mb\":%ld},"
-             "\"light\":{\"adc_raw\":%d,\"is_dark\":%s},"
+             "\"record\":{\"enabled\":%s,\"active\":%s},"
              "\"motion\":{\"detected\":%s},"
              "\"privacy\":%s,"
              "\"services\":{\"telnet\":%s,\"rtsp_clients\":%d}"
              "}",
-             fwver, hostname, timestr, up_secs, up_str, load1,
+             fwver, host_j, timestr, up_secs, up_str, load1,
              load1, load5, load15, (int)(load1 * 25.0 > 100.0 ? 100.0 : load1 * 25.0),
              mem_total, mem_used, mem_free, mem_avail, mem_pct,
-             ssid, signal_dbm, wifi_ip, wifi_mac,
+             ssid_j, signal_dbm, wifi_ip, wifi_mac,
              sd_detected ? "true" : "false", sd_mounted ? "true" : "false",
              sd_total_mb, sd_used_mb, sd_free_mb,
-             light_adc, (light_adc >= 2000) ? "true" : "false",
+             rec_on ? "true" : "false", rec_active ? "true" : "false",
              motion_detected ? "true" : "false",
              g_privacy_mode ? "true" : "false",
              telnet_running ? "true" : "false", rtsp_clients);
@@ -492,17 +533,18 @@ static void handle_status(int fd) {
 /* Hostname API */
 static void handle_api_hostname(int fd, const char *method, const char *body) {
     if (strcmp(method, "POST") == 0) {
-        char name[64] = {0};
-        const char *p = strstr(body, "hostname=");
-        if (p) sscanf(p + 9, "%63[^& \r\n]", name);
-        if (strlen(name) >= 2) {
+        char name[64];
+        form_field(body, "hostname", name, sizeof(name));
+        int good = strlen(name) >= 2 && name[0] != '-';
+        for (char *c = name; *c; c++) if (!isalnum((unsigned char)*c) && *c != '-') good = 0;
+        if (good) {
             set_camera_hostname(name);
             send_snap_cmd("PING");
             char json[128];
             snprintf(json, sizeof(json), "{\"status\":\"ok\",\"hostname\":\"%s\"}", name);
             send_response(fd, 200, "OK", "application/json", json);
         } else {
-            send_response(fd, 400, "Bad Request", "application/json", "{\"error\":\"Hostname must be at least 2 characters\"}");
+            send_response(fd, 400, "Bad Request", "application/json", "{\"error\":\"Use 2 to 63 letters, digits and hyphens\"}");
         }
     } else {
         char name[64] = {0};
@@ -591,8 +633,9 @@ static void handle_api_wifi_scan(int fd) {
             sscanf(essid + 7, "%63[^\"]", ssid_val);
             if (strlen(ssid_val) > 0) {
                 if (count > 0) strncat(json, ",", sizeof(json) - strlen(json) - 1);
-                char item[160];
-                snprintf(item, sizeof(item), "{\"ssid\":\"%s\",\"signal\":%d}", ssid_val, current_signal);
+                char item[200], esc[140];
+                json_esc(ssid_val, esc, sizeof(esc));
+                snprintf(item, sizeof(item), "{\"ssid\":\"%s\",\"signal\":%d}", esc, current_signal);
                 strncat(json, item, sizeof(json) - strlen(json) - 1);
                 count++;
             }
@@ -668,6 +711,39 @@ static void update_ini_key(char *ini, int max_len, const char *key, const char *
     }
 }
 
+/* anyka_ipc writes SETTINGS_INI again after every recording and puts back its own values of these
+   keys, so they also live in a file of our own. It wins here and in snap_hook.c. */
+#define WEBUI_INI "/etc/config/webui_settings.ini"
+static const char *const OWN_KEYS[] = { "flip", "mirror", "brightness", "contrast", "sharp", "speak_vol", "mic_vol", NULL };
+
+static void own_get(const char *own, const char *key, char *out, int max) {
+    char v[16];
+    get_ini_val(own, key, v, sizeof(v));
+    if (v[0]) snprintf(out, max, "%s", v);
+}
+
+static void read_small(const char *path, char *buf, int max) {
+    int n = 0;
+    FILE *f = fopen(path, "r");
+    if (f) { n = fread(buf, 1, max - 1, f); fclose(f); }
+    buf[n] = 0;
+}
+
+static void own_set(const char *key, const char *val) {
+    char old[1024], v[16];
+    read_small(WEBUI_INI, old, sizeof(old));
+    FILE *f = fopen(WEBUI_INI ".new", "w");
+    if (!f) return;
+    for (int i = 0; OWN_KEYS[i]; i++) {
+        if (strcmp(OWN_KEYS[i], key) == 0) snprintf(v, sizeof(v), "%d", atoi(val));
+        else get_ini_val(old, OWN_KEYS[i], v, sizeof(v));
+        if (v[0]) fprintf(f, "%s = %s\n", OWN_KEYS[i], v);
+    }
+    int bad = ferror(f);
+    if (fclose(f) != 0 || bad) unlink(WEBUI_INI ".new");
+    else rename(WEBUI_INI ".new", WEBUI_INI);
+}
+
 /* GET /api/settings */
 static void handle_api_get_settings(int fd) {
     char ini[BUFFER_SIZE] = {0};
@@ -705,6 +781,13 @@ static void handle_api_get_settings(int fd) {
     get_ini_val(ini, "record_switch", rec, sizeof(rec));
     get_ini_val(ini, "record_mode", rec_mode, sizeof(rec_mode));
     get_ini_val(ini, "alarm_record_time", clip_time, sizeof(clip_time));
+
+    char own[1024];
+    read_small(WEBUI_INI, own, sizeof(own));
+    own_get(own, "flip", flip, sizeof(flip)); own_get(own, "mirror", mirror, sizeof(mirror));
+    own_get(own, "brightness", bright, sizeof(bright)); own_get(own, "contrast", contrast, sizeof(contrast));
+    own_get(own, "sharp", sharp, sizeof(sharp));
+    own_get(own, "speak_vol", spk, sizeof(spk)); own_get(own, "mic_vol", mic, sizeof(mic));
 
     char json[1024];
     snprintf(json, sizeof(json),
@@ -745,6 +828,8 @@ static void handle_api_post_settings(int fd, const char *body) {
             char *k = pair;
             char *v = eq + 1;
             char cmd[64];
+            const char *own = strcmp(k, "sharpness") == 0 ? "sharp" : strcmp(k, "speaker_vol") == 0 ? "speak_vol" : k;
+            for (int i = 0; OWN_KEYS[i]; i++) if (strcmp(OWN_KEYS[i], own) == 0) own_set(own, v);
 
             if (strcmp(k, "flip") == 0) {
                 update_ini_key(ini, sizeof(ini), "flip", v);
@@ -846,11 +931,9 @@ static void handle_api_post_settings(int fd, const char *body) {
 }
 
 static void handle_api_password(int fd, const char *body) {
-    char newpass[64] = {0};
-    char *p = strstr(body, "password=");
-    if (p) sscanf(p + 9, "%63[^&\r\n]", newpass);
-    url_decode(newpass);
-    if (strlen(newpass) >= 6) {
+    char newpass[64];
+    form_field(body, "password", newpass, sizeof(newpass));
+    if (strlen(newpass) >= 6 && !strpbrk(newpass, "\r\n")) {
         FILE *f = fopen(PASS_FILE, "w");
         if (f) {
             fprintf(f, "%s\n", newpass);
@@ -866,6 +949,202 @@ static void handle_api_password(int fd, const char *body) {
     }
 }
 
+/* ---- /api/config: the part of /etc/config/cam.conf that the WebUI may change ----
+   cam.conf is read by a shell (autorun.sh, services.sh), so every value is written in single
+   quotes. Lines we do not know, comments included, are kept. */
+#define CAM_CONF "/etc/config/cam.conf"
+static const char *const CONF_KEYS[] = { "STATIC_IP", "MDNS_ENABLE", "ONVIF_ENABLE", "TELNET_ENABLE", "MQTT_BROKER",
+    "MQTT_PORT", "MQTT_TOPIC", "MQTT_USER", "MQTT_PASS", "BTN_SHORT", "BTN_LONG", NULL };
+
+static void sh_unquote(const char *in, char *out, int max) {
+    char q = 0; int o = 0;
+    for (; *in && *in != '\r' && *in != '\n' && o < max - 1; in++) {
+        if (q) {
+            if (*in == q) q = 0;
+            else if (q == '"' && *in == '\\' && in[1]) out[o++] = *++in;
+            else out[o++] = *in;
+        } else if (*in == '\'' || *in == '"') q = *in;
+        else if (*in == '\\' && in[1]) out[o++] = *++in;
+        else if (*in == ' ' || *in == '#') break;
+        else out[o++] = *in;
+    }
+    out[o] = 0;
+}
+
+static void conf_get(const char *key, char *out, int max) {
+    char line[512]; int kl = strlen(key);
+    out[0] = 0;
+    FILE *f = fopen(CAM_CONF, "r");
+    if (!f) return;
+    while (fgets(line, sizeof(line), f))
+        if (strncmp(line, key, kl) == 0 && line[kl] == '=') sh_unquote(line + kl + 1, out, max);
+    fclose(f);
+}
+
+static void conf_put_line(FILE *f, const char *key, const char *val) {
+    fprintf(f, "%s='", key);
+    for (; *val; val++) { if (*val == '\'') fputs("'\\''", f); else fputc(*val, f); }
+    fputs("'\n", f);
+}
+
+static int valid_ip(const char *s) {
+    unsigned a, b, c, d; char x;
+    return sscanf(s, "%3u.%3u.%3u.%3u%c", &a, &b, &c, &d, &x) == 4 && a > 0 && a < 224 && b < 256 && c < 256 && d > 0 && d < 255;
+}
+
+static int conf_valid(const char *k, const char *v) {
+    for (const char *c = v; *c; c++) if ((unsigned char)*c < 32) return 0;
+    if (strstr(k, "_ENABLE")) return !strcmp(v, "0") || !strcmp(v, "1");
+    if (!strcmp(k, "STATIC_IP")) return !*v || valid_ip(v);
+    if (!strcmp(k, "MQTT_PORT")) return atoi(v) > 0 && atoi(v) < 65536 && strspn(v, "0123456789") == strlen(v);
+    if (!strcmp(k, "MQTT_TOPIC")) return *v && !strpbrk(v, "#+ ") && strlen(v) < 100;
+    if (!strcmp(k, "BTN_SHORT")) return !strcmp(v, "chime") || !strcmp(v, "snapshot") || !strcmp(v, "none");
+    if (!strcmp(k, "BTN_LONG")) return !strcmp(v, "reboot") || !strcmp(v, "chime") || !strcmp(v, "none");
+    return strlen(v) < 128;
+}
+
+/* what /usr/local/buttond runs */
+static void write_button(const char *path, const char *action) {
+    const char *cmd = "exit 0";
+    if (!strcmp(action, "chime")) cmd = "snapcmd PING";
+    else if (!strcmp(action, "reboot")) cmd = "snapcmd PING; sync; sleep 1; reboot";
+    else if (!strcmp(action, "snapshot")) cmd = "[ -f /tmp/sd_ready ] && cp /tmp/snapshot.jpg /mnt/DCIM/btn_$(date +%Y%m%d_%H%M%S).jpg && snapcmd PING";
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "#!/bin/sh\n%s\n", cmd);
+    fclose(f);
+    chmod(path, 0755);
+}
+
+static void handle_api_get_config(int fd) {
+    char json[3072], v[256], e[520];
+    int n = snprintf(json, sizeof(json), "{\"status\":\"ok\"");
+    for (int i = 0; CONF_KEYS[i]; i++) {
+        conf_get(CONF_KEYS[i], v, sizeof(v));
+        if (!strcmp(CONF_KEYS[i], "MQTT_PASS")) {       /* never sent back */
+            n += snprintf(json + n, sizeof(json) - n, ",\"MQTT_PASS_SET\":%s", *v ? "true" : "false");
+            continue;
+        }
+        json_esc(v, e, sizeof(e));
+        n += snprintf(json + n, sizeof(json) - n, ",\"%s\":\"%s\"", CONF_KEYS[i], e);
+    }
+    n += snprintf(json + n, sizeof(json) - n, ",\"mqtt_running\":%s}",
+                  system("pidof mqttpub >/dev/null 2>&1") == 0 ? "true" : "false");
+    send_response(fd, 200, "OK", "application/json", json);
+}
+
+static void handle_api_post_config(int fd, const char *body) {
+    char val[12][256]; int set[12] = {0}, count = 0, services = 0;
+    for (int i = 0; CONF_KEYS[i]; i++) {
+        if (!form_field(body, CONF_KEYS[i], val[i], sizeof(val[i]))) continue;
+        if (!conf_valid(CONF_KEYS[i], val[i])) {
+            char e[128]; snprintf(e, sizeof(e), "{\"error\":\"Invalid value for %s\"}", CONF_KEYS[i]);
+            send_response(fd, 400, "Bad Request", "application/json", e);
+            return;
+        }
+        set[i] = 1; count++;
+        if (!strstr("STATIC_IP BTN_SHORT BTN_LONG", CONF_KEYS[i])) services = 1;
+    }
+    if (!count) { send_response(fd, 400, "Bad Request", "application/json", "{\"error\":\"Nothing to save\"}"); return; }
+
+    int lk = open("/tmp/.cam_conf.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (lk >= 0) flock(lk, LOCK_EX);
+    FILE *in = fopen(CAM_CONF, "r"), *out = fopen(CAM_CONF ".new", "w");
+    int good = out != NULL;
+    if (good) {
+        char line[512];
+        while (in && fgets(line, sizeof(line), in)) {
+            int skip = 0;
+            for (int i = 0; CONF_KEYS[i]; i++) {
+                int kl = strlen(CONF_KEYS[i]);
+                if (set[i] && strncmp(line, CONF_KEYS[i], kl) == 0 && line[kl] == '=') skip = 1;
+            }
+            if (skip) continue;
+            fputs(line, out);
+            if (!strchr(line, '\n') && feof(in)) fputc('\n', out);
+        }
+        for (int i = 0; CONF_KEYS[i]; i++) if (set[i]) conf_put_line(out, CONF_KEYS[i], val[i]);
+        if (ferror(out)) good = 0;
+        if (fclose(out) != 0) good = 0;
+    }
+    if (in) fclose(in);
+    if (good) good = rename(CAM_CONF ".new", CAM_CONF) == 0;
+    if (!good) {                                         /* flash full: the old file is untouched */
+        unlink(CAM_CONF ".new");
+        send_response(fd, 500, "Error", "application/json", "{\"error\":\"Could not write the settings, flash full?\"}");
+        return;
+    }
+    for (int i = 0; CONF_KEYS[i]; i++) {
+        if (set[i] && !strcmp(CONF_KEYS[i], "BTN_SHORT")) write_button("/etc/config/btn_short.sh", val[i]);
+        if (set[i] && !strcmp(CONF_KEYS[i], "BTN_LONG")) write_button("/etc/config/btn_long.sh", val[i]);
+    }
+    if (lk >= 0) close(lk);
+    if (services) system("sh /usr/local/services.sh </dev/null >/dev/null 2>&1 &");
+    send_response(fd, 200, "OK", "application/json", "{\"status\":\"ok\"}");
+}
+
+/* POST /api/wifi/save: wifi_change.sh joins the network and returns to the old one if it fails */
+static void handle_api_wifi_save(int fd, const char *body) {
+    char ssid[64], pass[80];
+    form_field(body, "ssid", ssid, sizeof(ssid));
+    form_field(body, "password", pass, sizeof(pass));
+    int pl = strlen(pass);
+    if (!*ssid || strlen(ssid) > 32) { send_response(fd, 400, "Bad Request", "application/json", "{\"error\":\"Network name must have 1 to 32 characters\"}"); return; }
+    if (pl && (pl < 8 || pl > 63)) { send_response(fd, 400, "Bad Request", "application/json", "{\"error\":\"WiFi password must have 8 to 63 characters\"}"); return; }
+    if (strpbrk(ssid, "'\"\\\r\n") || strpbrk(pass, "'\"\\\r\n")) {   /* the vendor script cannot pass them on */
+        send_response(fd, 400, "Bad Request", "application/json", "{\"error\":\"Quotes and backslashes in the name or password are not supported\"}");
+        return;
+    }
+    if (access("/tmp/wifi_changing", F_OK) == 0) { send_response(fd, 409, "Conflict", "application/json", "{\"error\":\"Another WiFi change is running\"}"); return; }
+    int wf = open("/tmp/wifi_new", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (wf < 0) { send_response(fd, 500, "Error", "application/json", "{\"error\":\"cannot write /tmp\"}"); return; }
+    dprintf(wf, "%s\n%s\n", ssid, pass);
+    close(wf);
+    /* answer first: the connection goes away with the old network */
+    send_response(fd, 200, "OK", "application/json", "{\"status\":\"ok\",\"message\":\"Trying the new network\"}");
+    system("(sleep 1; sh /usr/local/wifi_change.sh /tmp/wifi_new) </dev/null >/dev/null 2>&1 &");
+}
+
+/* POST /api/recordings/delete  file=DCIM/record/<day>/<clip>.mp4 */
+static void handle_api_delete_recording(int fd, const char *body) {
+    char rel[256], path[300];
+    form_field(body, "file", rel, sizeof(rel));
+    int l = strlen(rel);
+    if (strncmp(rel, "DCIM/record/", 12) != 0 || strstr(rel, "..") || strpbrk(rel, "*?[\\") || l < 17 || strcmp(rel + l - 4, ".mp4") != 0) {
+        send_response(fd, 400, "Bad Request", "application/json", "{\"error\":\"Not a recording\"}");
+        return;
+    }
+    snprintf(path, sizeof(path), "/mnt/%s", rel);
+    if (unlink(path) != 0) { send_response(fd, 404, "Not Found", "application/json", "{\"error\":\"Could not delete the recording\"}"); return; }
+    glob_t g; char pat[304];                             /* index files next to the clip */
+    snprintf(pat, sizeof(pat), "%s.*", path);
+    if (glob(pat, 0, NULL, &g) == 0) { for (size_t i = 0; i < g.gl_pathc; i++) unlink(g.gl_pathv[i]); globfree(&g); }
+    send_response(fd, 200, "OK", "application/json", "{\"status\":\"ok\"}");
+}
+
+/* POST /api/talk: one-time ticket for the two-way audio port. A browser cannot send the login
+   with a WebSocket, so it opens ws://camera:8189/?t=<ticket>; snap_hook.c checks it. */
+static void handle_api_talk(int fd) {
+    unsigned char r[16]; char t[33], json[80];
+    int rf = open("/dev/urandom", O_RDONLY);
+    if (rf < 0 || read(rf, r, sizeof(r)) != sizeof(r)) { send_response(fd, 500, "Error", "application/json", "{\"error\":\"no random source\"}"); return; }
+    close(rf);
+    for (int i = 0; i < 16; i++) sprintf(t + i * 2, "%02x", r[i]);
+    int tf = open("/tmp/talk_ticket.new", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (tf < 0 || write(tf, t, 32) != 32) { send_response(fd, 500, "Error", "application/json", "{\"error\":\"cannot write /tmp\"}"); return; }
+    close(tf);
+    rename("/tmp/talk_ticket.new", "/tmp/talk_ticket");
+    snprintf(json, sizeof(json), "{\"status\":\"ok\",\"ticket\":\"%s\"}", t);
+    send_response(fd, 200, "OK", "application/json", json);
+    /* unused tickets expire: this process only served this one request */
+    shutdown(fd, SHUT_RDWR); close(fd);
+    sleep(30);
+    char now[33] = {0};
+    tf = open("/tmp/talk_ticket", O_RDONLY);
+    if (tf >= 0) { read(tf, now, 32); close(tf); if (strcmp(now, t) == 0) unlink("/tmp/talk_ticket"); }
+    exit(0);
+}
+
 static void handle_api_telnet(int fd, const char *body) {
     if (strstr(body, "state=off")) {
         system("killall telnetd 2>/dev/null");
@@ -878,7 +1157,7 @@ static void handle_api_telnet(int fd, const char *body) {
 
 /* Interactive Web Shell Execution */
 static void handle_api_shell(int fd, const char *body) {
-    char cmd_buf[512] = {0};
+    char cmd_buf[4096] = {0};
     char *p = strstr(body, "cmd=");
     if (p) {
         p += 4;
@@ -910,11 +1189,12 @@ static void handle_api_shell(int fd, const char *body) {
         return;
     }
 
-    char sys_cmd[600];
-    snprintf(sys_cmd, sizeof(sys_cmd), "%s > /tmp/shell_out.txt 2>&1", cmd_buf);
+    char out_file[48], sys_cmd[4200];
+    snprintf(out_file, sizeof(out_file), "/tmp/shell_out.%d", (int)getpid());
+    snprintf(sys_cmd, sizeof(sys_cmd), "{ %s\n} > %s 2>&1", cmd_buf, out_file);
     system(sys_cmd);
 
-    int out_fd = open("/tmp/shell_out.txt", O_RDONLY);
+    int out_fd = open(out_file, O_RDONLY);
     char *out_buf = malloc(32768);
     int out_len = 0;
     if (out_buf) {
@@ -924,7 +1204,7 @@ static void handle_api_shell(int fd, const char *body) {
             if (out_len < 0) out_len = 0;
         }
         out_buf[out_len] = '\0';
-        unlink("/tmp/shell_out.txt");
+        unlink(out_file);
 
         char *json_resp = malloc(65536);
         if (json_resp) {
@@ -959,7 +1239,7 @@ static void handle_api_shell(int fd, const char *body) {
 /* POST /api/firmware : raw body = 5MB mtd7 image, written by mtd_update. That tool stops the
    rest of the system first (it runs from the very flash being rewritten), verifies every byte
    and reboots by itself; camweb only reports the result. See dev/mtd_update.c. */
-static void handle_api_firmware(int client_fd, char *buffer, int n) {
+static void handle_api_firmware(int client_fd, char *buffer, int n, int force) {
     long clen = 0;
     char *cl = strcasestr(buffer, "Content-Length:");
     if (cl) clen = atol(cl + 15);
@@ -995,6 +1275,24 @@ static void handle_api_firmware(int client_fd, char *buffer, int n) {
         char e[128]; snprintf(e, sizeof(e), "{\"error\":\"short upload %ld/%ld\"}", total, clen);
         send_response(client_fd, 400, "Bad Request", "application/json", e);
         return;
+    }
+    /* build.sh writes "LSCFW1 <bundle> <version>" into the last 64 bytes (unused padding). An image
+       for another camera would not start, so refuse it unless the user insists (images up to
+       f77d9d1 have no label). */
+    if (!force) {
+        char label[65] = {0}, bundle[64] = {0}, want[80];
+        int lf = open("/tmp/fw_upload.bin", O_RDONLY);
+        if (lf >= 0) { pread(lf, label, 64, clen - 64); close(lf); }
+        FILE *bf = fopen("/usr/share/BUNDLE", "r");
+        if (bf) { fscanf(bf, "%63s", bundle); fclose(bf); }
+        snprintf(want, sizeof(want), "LSCFW1 %s ", bundle);
+        if (!bundle[0] || strncmp(label, want, strlen(want)) != 0) {
+            unlink("/tmp/fw_upload.bin");
+            send_response(client_fd, 422, "Unprocessable", "application/json", strncmp(label, "LSCFW1 ", 7) == 0
+                ? "{\"error\":\"This firmware is for another camera model. Nothing was written\",\"code\":\"wrong_model\"}"
+                : "{\"error\":\"This file does not say which camera it is for. Nothing was written\",\"code\":\"unlabeled\"}");
+            return;
+        }
     }
     const char *mu = "/usr/local/mtd_update"; /* never one from the SD card: older ones do not stop the system */
     if (access(mu, X_OK) != 0) {
@@ -1033,15 +1331,26 @@ static void handle_api_firmware(int client_fd, char *buffer, int n) {
 
 static void handle_client(int client_fd) {
     char buffer[BUFFER_SIZE];
-    int n = read(client_fd, buffer, sizeof(buffer) - 1);
+    int n = 0, r;
+    char method[16] = {0}, uri[256] = {0}, cl[24];
+    /* headers and body often arrive in separate packets: wait for both (the firmware image is
+       read by its own handler) */
+    for (;;) {
+        r = read(client_fd, buffer + n, sizeof(buffer) - 1 - n);
+        if (r <= 0) break;
+        n += r; buffer[n] = '\0';
+        char *he = strstr(buffer, "\r\n\r\n");
+        if (he) {
+            req_header(buffer, "Content-Length", cl, sizeof(cl));
+            if (strncmp(buffer, "POST /api/firmware", 18) == 0 || n - (he + 4 - buffer) >= atol(cl)) break;
+        }
+        if (n >= (int)sizeof(buffer) - 1) break;
+    }
     if (n <= 0) return;
-    buffer[n] = '\0';
-
-    char method[16] = {0}, uri[256] = {0};
     sscanf(buffer, "%15s %255s", method, uri);
 
     char *query = strchr(uri, '?');
-    if (query) *query = '\0';
+    if (query) *query++ = '\0';
 
     /* Public Snapshot / Live Stream */
     if (strncmp(uri, "/snapshot.jpg", 13) == 0) {
@@ -1059,8 +1368,22 @@ static void handle_client(int client_fd) {
         return;
     }
 
+    /* Everything that changes something needs POST, and not from a foreign web page */
+    static const char *const READ_ONLY[] = { "/api/status", "/api/settings", "/api/config", "/api/hostname", "/api/sd",
+        "/api/wifi/scan", "/api/recordings", NULL };
+    int is_post = strcmp(method, "POST") == 0;
+    if (is_post ? cross_site(buffer) : strncmp(uri, "/api/", 5) == 0) {
+        int allowed = 0;
+        for (int i = 0; !is_post && READ_ONLY[i]; i++) if (strcmp(uri, READ_ONLY[i]) == 0) allowed = 1;
+        if (!allowed) {
+            if (is_post) send_response(client_fd, 403, "Forbidden", "application/json", "{\"error\":\"Request from another web page refused\"}");
+            else send_response(client_fd, 405, "Method Not Allowed", "application/json", "{\"error\":\"Use POST\"}");
+            return;
+        }
+    }
+
     if (strcmp(uri, "/api/firmware") == 0 && strcmp(method, "POST") == 0) {
-        handle_api_firmware(client_fd, buffer, n);
+        handle_api_firmware(client_fd, buffer, n, query && strstr(query, "force=1"));
         return;
     }
 
@@ -1083,20 +1406,14 @@ static void handle_client(int client_fd) {
         } else if (strcmp(uri, "/api/wifi/scan") == 0) {
             handle_api_wifi_scan(client_fd);
         } else if (strcmp(uri, "/api/wifi/save") == 0) {
-            char ssid[64] = {0}, pass[64] = {0};
-            char *ps = strstr(body, "ssid=");
-            char *pp = strstr(body, "password=");
-            if (ps) sscanf(ps + 5, "%63[^&\r\n]", ssid);
-            if (pp) sscanf(pp + 9, "%63[^&\r\n]", pass);
-            url_decode(ssid);
-            url_decode(pass);
-            if (strlen(ssid) > 0) {
-                /* Write the file that boot actually reads (wpa_supplicant.conf) and reload STA */
-                apply_wifi_sta(ssid, pass);
-                send_response(client_fd, 200, "OK", "application/json", "{\"status\":\"ok\",\"message\":\"Wi-Fi saved, reconnecting...\"}");
-            } else {
-                send_response(client_fd, 400, "Bad Request", "application/json", "{\"error\":\"Missing SSID\"}");
-            }
+            handle_api_wifi_save(client_fd, body);
+        } else if (strcmp(uri, "/api/config") == 0) {
+            if (is_post) handle_api_post_config(client_fd, body);
+            else handle_api_get_config(client_fd);
+        } else if (strcmp(uri, "/api/talk") == 0) {
+            handle_api_talk(client_fd);
+        } else if (strcmp(uri, "/api/recordings/delete") == 0) {
+            handle_api_delete_recording(client_fd, body);
         } else if (strcmp(uri, "/api/alarm/test") == 0) {
             int afd = open("/tmp/motion_active", O_WRONLY | O_CREAT | O_TRUNC, 0666);
             if (afd >= 0) {
@@ -1154,7 +1471,7 @@ static void handle_client(int client_fd) {
             send_snap_cmd(on ? "SIREN 1" : "SIREN 0");
             send_response(client_fd, 200, "OK", "application/json",
                 on ? "{\"status\":\"ok\",\"siren\":true}" : "{\"status\":\"ok\",\"siren\":false}");
-        } else if (strncmp(uri, "/api/recordings", 15) == 0) {
+        } else if (strcmp(uri, "/api/recordings") == 0) {
             int mounted = 0;
             FILE *mf = fopen("/proc/mounts", "r");
             if (mf) {
@@ -1220,11 +1537,34 @@ static void handle_client(int client_fd) {
             if (strstr(rpath, ".mp4")) type = "video/mp4";
             else if (strstr(rpath, ".avi")) type = "video/x-msvideo";
             else if (strstr(rpath, ".jpg")) type = "image/jpeg";
-            char hdr[256];
-            snprintf(hdr, sizeof(hdr), "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\n\r\n", type);
+            struct timeval slow = { 60, 0 };                 /* a paused player stops reading */
+            setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &slow, sizeof(slow));
+            struct stat st; fstat(rfd, &st);
+            long from = 0, to = (long)st.st_size - 1; int partial = 0;
+            char range[64], hdr[320];
+            if (req_header(buffer, "Range", range, sizeof(range)) && strncmp(range, "bytes=", 6) == 0 && !strchr(range, ',')) {
+                char *dash = strchr(range, '-');
+                if (dash == range + 6) { long tail = atol(dash + 1); from = tail < st.st_size ? st.st_size - tail : 0; partial = 1; }
+                else if (dash) { from = atol(range + 6); if (dash[1]) to = atol(dash + 1); partial = 1; }
+                if (to > (long)st.st_size - 1) to = st.st_size - 1;
+            }
+            if (partial && (from > to || from < 0)) {
+                snprintf(hdr, sizeof(hdr), "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%ld\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", (long)st.st_size);
+                write(client_fd, hdr, strlen(hdr)); close(rfd); return;
+            }
+            int hl = snprintf(hdr, sizeof(hdr), "HTTP/1.1 %s\r\nContent-Type: %s\r\nAccept-Ranges: bytes\r\nContent-Length: %ld\r\n",
+                              partial ? "206 Partial Content" : "200 OK", type, to - from + 1);
+            if (partial) hl += snprintf(hdr + hl, sizeof(hdr) - hl, "Content-Range: bytes %ld-%ld/%ld\r\n", from, to, (long)st.st_size);
+            snprintf(hdr + hl, sizeof(hdr) - hl, "Connection: close\r\n\r\n");
             write(client_fd, hdr, strlen(hdr));
-            int r;
-            while ((r = read(rfd, buffer, sizeof(buffer))) > 0) write(client_fd, buffer, r);
+            lseek(rfd, from, SEEK_SET);
+            long left = to - from + 1;
+            while (left > 0 && (r = read(rfd, buffer, left < (long)sizeof(buffer) ? left : (long)sizeof(buffer))) > 0) {
+                int w = 0, k = 1;
+                while (w < r && (k = write(client_fd, buffer + w, r - w)) > 0) w += k;
+                if (k <= 0) break;
+                left -= r;
+            }
             close(rfd);
         } else {
             send_response(client_fd, 404, "Not Found", "text/plain", "404 Not Found");
@@ -1233,19 +1573,12 @@ static void handle_client(int client_fd) {
     }
 
     /* Serve WebUI static files */
+    /* /tmp/www first: try a new page on the camera without flashing */
+    static const char *const WWW[] = { "/tmp/www", "/usr/local/www", NULL };
     char filepath[512];
-    if (strcmp(uri, "/") == 0) snprintf(filepath, sizeof(filepath), "/etc/config/www/index.html");
-    else snprintf(filepath, sizeof(filepath), "/etc/config/www%s", uri);
-
-    int ffd = open(filepath, O_RDONLY);
-    if (ffd < 0) {
-        if (strcmp(uri, "/") == 0) snprintf(filepath, sizeof(filepath), "/usr/share/www/index.html");
-        else snprintf(filepath, sizeof(filepath), "/usr/share/www%s", uri);
-        ffd = open(filepath, O_RDONLY);
-    }
-    if (ffd < 0) {
-        if (strcmp(uri, "/") == 0) snprintf(filepath, sizeof(filepath), "/tmp/www/index.html");
-        else snprintf(filepath, sizeof(filepath), "/tmp/www%s", uri);
+    int ffd = -1;
+    for (int i = 0; WWW[i] && ffd < 0 && !strstr(uri, ".."); i++) {
+        snprintf(filepath, sizeof(filepath), "%s%s", WWW[i], strcmp(uri, "/") == 0 ? "/index.html" : uri);
         ffd = open(filepath, O_RDONLY);
     }
 
@@ -1260,9 +1593,8 @@ static void handle_client(int client_fd) {
         else if (strstr(filepath, ".svg")) type = "image/svg+xml";
 
         char hdr[256];
-        snprintf(hdr, sizeof(hdr), "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nConnection: close\r\n\r\n", type);
+        snprintf(hdr, sizeof(hdr), "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nCache-Control: no-cache\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n", type);
         write(client_fd, hdr, strlen(hdr));
-        int r;
         while ((r = read(ffd, buffer, sizeof(buffer))) > 0) {
             write(client_fd, buffer, r);
         }
@@ -1318,6 +1650,8 @@ int main(int argc, char **argv) {
         pid_t pid = fork();
         if (pid == 0) {
             close(sfd);
+            signal(SIGCHLD, SIG_DFL);                        /* ignored, system() could not tell success */
+            fcntl(cfd, F_SETFD, FD_CLOEXEC);                 /* services we start must not keep it open */
             handle_client(cfd);
             close(cfd);
             exit(0);
