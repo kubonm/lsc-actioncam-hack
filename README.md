@@ -17,39 +17,57 @@ installation.
 - **Self-healing:** restarts the stream when the vendor encoder stops, restores WiFi, sets the clock over NTP
 - The Tuya cloud hosts are blocked in `/etc/hosts`
 
-## Supported firmware
+## Supported cameras
 
-Only vendor version **6.2802.61.133** (`/usr/share/VERSION`, bundle `HT_IPC280KS2_GNA_TUYA_AK3918AV130L`).
-`src/snap_hook.c` calls functions inside the vendor program `anyka_ipc` by absolute address, so it must be exactly
-the same build. `build/build.sh` checks this and refuses anything else. Other versions need their own addresses.
+Bundle `HT_IPC280KS2_GNA_TUYA_AK3918AV130L` with Linux 4.4.302 of 14 November 2025, vendor version 6.2802.61.133.
+The SD card checks the bundle, the kernel and the flash layout and writes nothing to a different camera. **The WebUI
+update and the recovery kit trust you:** never put this firmware on another model, it would not start any more.
+
+## Download
+
+Ready-made files are on the [Releases](https://github.com/kubonm/lsc-actioncam-hack/releases) page:
+
+| File | For |
+|---|---|
+| `new-camera-sd-card_<version>.zip` | a camera with the original firmware: unpack to an SD card, fill in your WiFi, done |
+| `mtd7_<version>.bin` | a camera that already runs this firmware: update in the WebUI |
+| `recovery-kit_<version>.zip` | a dead camera: recovery over UART |
+| `SHA256SUMS.txt` | checksums |
+
+The firmware image contains software of the camera manufacturer. It is meant only for owners of this camera.
 
 ## Security: read this first
 
 Use the camera only in a network you trust and never forward its ports to the internet.
 
 - The default login is `root` / `LSCActionCam`. Change it in the WebUI.
-- **Known problem:** the new password applies to the WebUI permanently, but telnet (23) and FTP (21) go back to the
-  default password after every reboot. Both give full access to the camera.
+- The same password protects telnet (23) and FTP (21). Both give full access to the camera.
+- Forgotten password: hold the button on the camera for 15 seconds. The login is then the default one again.
 - The live picture needs **no password**: RTSP, `/mjpeg`, `/live.mjpg` and `/snapshot.jpg` are open to everyone in the
   network. So are ONVIF and the two-way audio port (8189). Settings, recordings and the shell need the password.
 - Everything is unencrypted HTTP.
 
-## Build
+## Build it yourself
 
-This repository contains no vendor software. You build the image from a backup of your own camera.
+You do not need the ready-made files. The sources contain no vendor software, the image is built from a backup of
+your own camera.
 
-1. Get a stock `mtd7` dump, exactly 5242880 bytes: prepare the card from `sd/new/` **without** a firmware image, start
-   the camera, then over telnet: `cat /dev/mtd7 > /tmp/sd/stock_mtd7.bin; sync`.
-   Save `/dev/mtd0` to `/dev/mtd6` the same way. They are your backup.
+1. Get the original `mtd7`, exactly 5242880 bytes: prepare the card from `sd/new/` **without** `mtd7_final.bin` and
+   start the camera. It saves its whole flash to `backup/` on the card and changes no firmware. You need `backup/mtd7.bin`;
+   keep the rest safe, it is the way back to the original firmware.
 2. On Linux with `squashfs-tools`, `patch` and an `arm-linux-musleabi` cross compiler:
 
    ```sh
-   CROSS=/opt/arm-linux-musleabi-cross/bin/arm-linux-musleabi- build/build.sh stock_mtd7.bin
+   CROSS=/opt/arm-linux-musleabi-cross/bin/arm-linux-musleabi- build/build.sh backup/mtd7.bin
    ```
 
-   The result is `out/mtd7_<commit>.bin` and the flashing tool `out/mtd_update`.
+   The result is `out/mtd7_<commit>.bin` and the flashing tool `out/mtd_update`. The script accepts only vendor
+   version 6.2802.61.133: `src/snap_hook.c` calls functions inside the vendor program `anyka_ipc` by absolute address,
+   so it must be exactly the same build. Other versions need their own addresses.
+3. Optional: `python firmware/package.py out/mtd7_<commit>.bin out/mtd_update <commit>` makes the same files as on the
+   Releases page.
 
-Do not publish your dump or the built image: they contain the manufacturer's software.
+`backup/mtd6.bin` contains your WiFi password. Never publish it.
 
 ## Install
 
@@ -69,7 +87,7 @@ Only the application partition `mtd7` is ever written. Bootloader, kernel and ro
 | `build/` | build script and small patches for the vendor scripts |
 | `sd/new/` | SD card for the first installation |
 | `sd/recovery/` | recovery of a dead camera over UART |
-| `firmware/` | `publish.py`: local archive of released images |
+| `firmware/` | `package.py`: files for a release, `publish.py`: local archive of released images |
 | `ptzlib/`, `docker/` | `ptzctl` for models with a motor, from the upstream project |
 
 A firmware version is the short hash of the commit it was built from.

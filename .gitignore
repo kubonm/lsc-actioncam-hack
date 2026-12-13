@@ -33,3 +33,5 @@ __pycache__/
 /dist/
 ptzlib/cmake-build-debug/
 ptzlib/dist/
+/sd/new/backup/
+/sd/new/custom/state/

@@ -41,6 +41,11 @@ def read_image(path):
     return data
 
 
+def kit_info(data, version):
+    return {"version": version, "image": IMAGE, "size": len(data), "crc32": f"{zlib.crc32(data):08x}",
+            "md5": hashlib.md5(data).hexdigest(), "known_good": KNOWN_GOOD}
+
+
 def build(path, version):
     data = read_image(path)
     for d in ("card", "sd-only"):
@@ -49,8 +54,7 @@ def build(path, version):
         f.write(data)
     with open(os.path.join(HERE, "sd-only", CONF), "wb") as f:
         f.write(make_conf(version))
-    kit = {"version": version, "image": IMAGE, "size": len(data), "crc32": f"{zlib.crc32(data):08x}",
-           "md5": hashlib.md5(data).hexdigest(), "known_good": KNOWN_GOOD}
+    kit = kit_info(data, version)
     with open(os.path.join(HERE, "kit.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(kit, f, indent=2)
         f.write("\n")

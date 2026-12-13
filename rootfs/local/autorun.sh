@@ -88,15 +88,24 @@ chmod +x /tmp/state_led.sh
 mount --bind /tmp/state_led.sh /usr/sbin/state_led.sh 2>/dev/null
 sh /usr/sbin/state_led.sh on 2>/dev/null
 
-# Telnet 23 (master password via shadow)
-cat > /tmp/shadow << 'SH'
-root:$1$lsccam01$8PCGooAhSnChlLby/3c12/:18943:0:99999:7:::
-bin:*:10933:0:99999:7:::
-daemon:*:10933:0:99999:7:::
-nobody:*:10933:0:99999:7:::
-SH
-mount --bind /tmp/shadow /etc/config/shadow 2>/dev/null
-mount --bind /tmp/shadow /usr/local/shadow 2>/dev/null
+# One password for WebUI, telnet and FTP: /etc/config/master_pass. /etc/shadow is a link to
+# /etc/config/shadow, which must match it. (A shadow file with the DEFAULT password used to be
+# mounted over it here at every boot, so telnet and FTP forgot a changed password.)
+# Written only when it does not match, so a normal boot writes nothing to flash.
+sync_shadow() {
+  S=/etc/config/shadow
+  MP=$(head -n 1 /etc/config/master_pass)
+  OLD=$(sed -n 's/^root:\([^:]*\):.*/\1/p' $S 2>/dev/null | head -n 1)
+  SALT=$(printf '%s\n' "$OLD" | sed -n 's/^\$1\$\([^$]*\)\$.*/\1/p')
+  if [ -n "$SALT" ] && [ "$(printf '%s' "$MP" | mkpasswd -m md5 -S "$SALT" -P 0)" = "$OLD" ]; then return; fi
+  HASH=$(printf '%s' "$MP" | mkpasswd -m md5 -P 0)
+  case "$HASH" in '$1$'*) ;; *) HASH='*' ;; esac   # hashing failed: lock the login, never open it
+  { echo "root:$HASH:18943:0:99999:7:::"
+    echo "bin:*:10933:0:99999:7:::"
+    echo "daemon:*:10933:0:99999:7:::"
+    echo "nobody:*:10933:0:99999:7:::"; } > $S.new && mv $S.new $S
+}
+sync_shadow
 pgrep -f 'telnetd -p 23' >/dev/null || /usr/sbin/telnetd -p 23 &
 
 # Speaker amplifier GPIO 69

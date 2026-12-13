@@ -36,8 +36,33 @@ if [ "$FORCE" != "1" ]; then
 fi
 touch /tmp/.autoflash_ran
 
-[ -f "$IMG" ] || { log "ERROR: missing $IMG"; exit 1; }
+# --- backup of the whole flash, once per card: the only way back to the original firmware ---
+BK="$SD/backup"
+if [ ! -f "$BK/done" ]; then
+  mkdir -p "$BK"; rm -f "$BK"/mtd*.bin
+  log "saving a backup of the flash to $BK"
+  for n in 0 1 2 3 4 5 6 7; do
+    cat /dev/mtd$n > "$BK/mtd$n.bin" && sync && { [ "$n" = 6 ] || cmp -s "$BK/mtd$n.bin" /dev/mtd$n; } ||
+      { log "ERROR: backup of mtd$n failed (card full?) -> nothing written"; exit 1; }
+  done
+  cat /proc/mtd > "$BK/partitions.txt"; cat /usr/share/BUNDLE /usr/share/VERSION > "$BK/version.txt"
+  touch "$BK/done"; sync
+fi
+
+[ -f "$IMG" ] || { log "no $IMG on the card -> backup only"; exit 1; }
 [ -f "$MU" ]  || { log "ERROR: missing $MU"; exit 1; }
+
+# --- is it the right camera? The image replaces drivers and the sensor setup, on other hardware
+# or with another kernel the camera would not start any more. ---
+WANT_BUNDLE=HT_IPC280KS2_GNA_TUYA_AK3918AV130L
+WANT_KERNEL=40265afbf4343e83cde5c83db542277d
+check_model() {
+  grep -q '^mtd7: 00500000 .*"APP"' /proc/mtd || { log "ERROR: different flash layout"; return 1; }
+  B=$(cat /usr/share/BUNDLE 2>/dev/null); K=$(md5sum < /dev/mtd4 | cut -c1-32)
+  [ "$B" = "$WANT_BUNDLE" ] || { log "ERROR: unsupported model '$B'"; return 1; }
+  [ "$K" = "$WANT_KERNEL" ] || { log "ERROR: unknown kernel $K"; return 1; }
+}
+check_model || { log "NOT SUPPORTED -> nothing written, see README.md"; exit 1; }
 
 # --- WiFi from factory ini (single source of truth) ---
 ini_get(){ awk -F= -v k="$1" '$1==k{v=substr($0,length($1)+2); sub(/\r$/,"",v); print v; exit}' "$FAC" 2>/dev/null; }
@@ -94,7 +119,7 @@ if [ "$RC" = 0 ]; then
   log "VERIFY OK -> rebooting into permanent firmware (expect 5 LED blinks on boot)"
   sync; sleep 1; reboot
 else
-  log "FLASH FAILED (rc=$RC) -> NOT rebooting; camera unchanged, telnet available for debug"
+  log "FLASH FAILED (rc=$RC), see the mtd_update lines above. INCOMPLETE = do not power off, run FLASH_NEW_FW.sh again over telnet"
   rm -f /tmp/.autoflash_ran
   exit "$RC"
 fi

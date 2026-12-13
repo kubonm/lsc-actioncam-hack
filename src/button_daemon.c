@@ -48,8 +48,10 @@ int main(void) {
                 if (duration >= 15) {
                     /* Factory Reset */
                     printf("[button_daemon] Action: Factory Reset (>= 15s)\n");
+                    /* Delete first: buttond reboots about a second after the same release.
+                       Without master_pass the login is the default one again. */
+                    system("rm -f /etc/config/_ak39_factory.ini /etc/config/shadow /etc/config/master_pass; sync");
                     flash_led(10, 80);
-                    system("rm -f /etc/config/_ak39_factory.ini /etc/config/shadow");
                     system("sleep 1; reboot &");
                 } else if (duration >= 7) {
                     /* Emergency Telnet Enable */

@@ -1,7 +1,8 @@
 # LSC camera recovery kit
 
 Brings back an LSC indoor camera (Anyka AK3918AV130, HT-IPC280, 8 MB flash) whose application partition
-`mtd7` is damaged. The kit contains no firmware. First put your own image into it:
+`mtd7` is damaged. `recovery-kit_<version>.zip` from the Releases page already contains the firmware
+(see `kit.json`). In a clone of the repository put your own image into the kit first:
 `python prepare_sd.py --build ../../out/mtd7_<commit>.bin --version <commit>`.
 
 Slovak quick guide: `NAVOD_SK.txt`. Background and lessons: `TECHNICAL.md`. For AI assistants: `FOR_CLAUDE.md`.
