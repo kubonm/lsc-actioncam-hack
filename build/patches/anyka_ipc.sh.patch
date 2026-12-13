@@ -1,0 +1,9 @@
+--- a/sbin/anyka_ipc.sh
++++ b/sbin/anyka_ipc.sh
+@@ -35,5 +35,5 @@
+ 	if [ "$pid" = "" ]
+ 	then
+-		#/tmp/anyka_ipc &
++		export LD_PRELOAD=/usr/lib/libsnap_hook.so
+ 		anyka_ipc &
+ 	fi

@@ -1,0 +1,43 @@
+--- a/sbin/main.sh
++++ b/sbin/main.sh
+@@ -89,4 +89,40 @@
+ insmod /usr/modules/loop.ko
+ touch /tmp/systemmsg
++
++# === SD RECOVERY ===
++# Card with DO_RECOVER + (usr.sqsh4 or update.tar containing it): rewrite mtd7 from the card.
++# Only for a camera that still mounts mtd7 (this script lives there) but has no usable WebUI.
++# Must stay below the mmc insmod lines above: the check used to sit at the top of this file,
++# where no SD driver was loaded yet, so it never found a card.
++# DO_RECOVER is renamed first, otherwise a card left in the camera would reflash on every boot.
++sd_recover()
++{
++	n=0
++	while [ ! -b /dev/mmcblk0 ] && [ $n -lt 10 ]; do usleep 200000; n=$((n + 1)); done
++	[ -b /dev/mmcblk0 ] || return
++	sh /usr/sbin/tf_mount.sh
++	if [ -f /mnt/DO_RECOVER ]; then
++		echo "[main.sh] DO_RECOVER found on SD" > /dev/console
++		IMG=/tmp/usr.sqsh4
++		if [ -f /mnt/usr.sqsh4 ]; then cp /mnt/usr.sqsh4 $IMG; else tar -xf /mnt/update.tar -C /tmp usr.sqsh4; fi
++		if [ ! -s $IMG ]; then
++			echo "no usr.sqsh4 on the card" > /mnt/recover_result.txt
++		elif mv /mnt/DO_RECOVER /mnt/DO_RECOVER.used; then
++			sync
++			# checks the image, stops the system, writes, verifies, reboots by itself
++			/usr/local/mtd_update $IMG /dev/mtd7 > /mnt/recover_result.txt 2>&1
++			sync
++			grep -q "VERIFY OK" /mnt/recover_result.txt && sleep 60
++		fi
++		cat /mnt/recover_result.txt > /dev/console
++		rm -f $IMG
++	fi
++	sh /usr/sbin/tf_umount.sh
++}
++# fstab mounts a tmpfs on /mnt. It must go: everything else takes "something is mounted on /mnt"
++# as "there is an SD card" (WebUI status, hotplug in autorun.sh).
++umount /mnt 2>/dev/null
++sd_recover
++
+ #start system service
+ service.sh start &

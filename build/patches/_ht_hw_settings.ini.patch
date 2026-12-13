@@ -1,0 +1,19 @@
+--- a/local/_ht_hw_settings.ini
++++ b/local/_ht_hw_settings.ini
+@@ -20,5 +20,5 @@
+ ;[0,3]:0 CBR, 1 VBR, 2 AVBR
+ br_mode     = 2
+-minqp       = 28
++minqp       = 36
+ maxqp       = 43
+ initqp      = 99
+@@ -115,7 +115,8 @@
+ bind_flag = 0
+ [audio]
++audio_speak_en_gpio = 69
++effective_level = 1
+ ;喇叭开关控制GPIO
+ speak_en_gpio = 69
+-speak_gpio_effective_level = 1
+ ;AK_AUDIO_TYPE_PCM = 6
+ ;AK_AUDIO_TYPE_PCM_ALAW = 17

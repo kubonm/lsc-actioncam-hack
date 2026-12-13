@@ -1,0 +1,40 @@
+=== OBNOVA MRTVEJ LSC KAMERY - RYCHLY NAVOD ===
+
+Podrobne (anglicky): README.md. Verzia firmveru v tomto baliku: pozri kit.json.
+Ak este ide web kamery na porte 81, tento balik netreba.
+
+--- SPOSOB A: IBA SD KARTA (bez rozoberania) - EXPERIMENTALNE, ESTE NESKUSANE ---
+Pouzi len na kameru, ktora je uz mrtva.
+1. FAT32 kartu vloz do PC a spusti:   python prepare_sd.py D: --sd-only
+2. Kartu vloz do VYPNUTEJ kamery, zapni a cakaj 10 minut. Nevypinaj.
+3. Ak ozila: vypni, VYBER KARTU, zmaz z nej ht_recover_fw.conf, zapni.
+4. Ak nie: sposob B. (Na druhy pokus treba kartu pripravit znova.)
+
+--- SPOSOB B: UART (drotiky drzis asi 15 sekund) ---
+Zapojenie, adapter na 3.3 V:
+   GND adaptera - GND kamery (staci kovovy kryt USB alebo SD slotu)
+   RX adaptera  - TX kamery
+   TX adaptera  - RX kamery
+   VCC          - NEZAPAJAT!  Kamera ide z vlastneho zdroja.
+
+1. Priprav kartu: PREPARE_SD.bat  (alebo: python prepare_sd.py D: --wifi NazovWifi)
+2. Kartu vloz do VYPNUTEJ kamery. Zavri PuTTY. Zapni reproduktory.
+3. Ked to robis prvykrat, najdi dobry kontakt:  python recover.py --listen
+   Musis vidiet citatelny text. Cervene \x.. = zly kontakt, najcastejsie GND.
+   Potom kameru znova vypni.
+4. Spusti RECOVER.bat a napis YES.
+5. Priloz vsetky tri drotiky, potom zapni kameru a drz.
+6. TRI STUPAJUCE PIPNUTIA = MOZES PUSTIT. Dalej pracuje kamera sama.
+   Dve hlboke pipnutia = problem, precitaj si poslednu hlasku.
+7. NEVYPINAJ KAMERU. Plny zapis trva asi 5 az 6 minut. PC caka na pozadi
+   a pipne, ked sa kamera restartuje alebo objavi na sieti.
+
+Ak bude kamera v inej sieti ako PC:  python recover.py --net 192.168.1.0/24
+
+--- POTOM ---
+- Z karty zmaz usr.sqsh4 a hlavne cam.conf (je v nom heslo na WiFi).
+- Kontrola bez zapisu kedykolvek:  python recover.py --check
+
+--- CO NEFUNGUJE ---
+Karta s update.tar alebo DO_RECOVER mrtvu kameru NEOZIVI. Ovladace SD karty
+su v tej istej oblasti flash, ktora je pokazena. Stare navody sa mylili.

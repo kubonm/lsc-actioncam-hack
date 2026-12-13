@@ -1,0 +1,350 @@
+#!/bin/sh
+# LCS-IndoorCam-Hack - config-driven cardless autorun. NO hardcoded values
+# (except default password). Reads /etc/config/cam.conf (or SD /mnt/cam.conf for a
+# new camera). Writes ONLY /tmp + /etc/config (jffs2), NEVER flash.
+
+CFG=/etc/config/cam.conf
+# New camera: mount SD early and pull config from it if not yet on device
+if [ ! -f "$CFG" ]; then
+  mount | grep -q ' /mnt ' || /usr/sbin/tf_mount.sh 2>/dev/null || mount -t vfat /dev/mmcblk0p1 /mnt 2>/dev/null
+  [ -f /mnt/cam.conf ] && cp /mnt/cam.conf "$CFG" 2>/dev/null
+fi
+# defaults (overridden by config)
+HOSTNAME=""; TIMEZONE=""; WIFI_SSID=""; WIFI_PASS=""; STATIC_IP=""; DNS_FALLBACK="1.1.1.1"
+[ -f "$CFG" ] && . "$CFG"
+
+# Master password default (only non-config hardcoded value)
+[ -f /etc/config/master_pass ] || printf 'LSCActionCam' > /etc/config/master_pass
+
+# Hostname: seed from cam.conf ONCE, then /etc/config/hostname (webui-editable) wins.
+if [ ! -f /etc/config/.hostname_seeded ] && [ -n "$HOSTNAME" ]; then
+  echo "$HOSTNAME" > /etc/config/hostname
+  touch /etc/config/.hostname_seeded
+fi
+[ -s /etc/config/hostname ] && hostname "$(cat /etc/config/hostname)" 2>/dev/null
+
+# Timezone from config
+[ -n "$TIMEZONE" ] && echo "$TIMEZONE" > /etc/config/TZ
+[ -f /etc/config/TZ ] && export TZ="$(cat /etc/config/TZ)"
+
+# WiFi from config (self-heal if missing)
+if [ -n "$WIFI_SSID" ] && [ ! -f /etc/config/wpa_supplicant.conf ]; then
+cat > /etc/config/wpa_supplicant.conf << WPA
+ctrl_interface=/var/run/wpa_supplicant
+network={
+    ssid="$WIFI_SSID"
+    scan_ssid=1
+    key_mgmt=WPA-PSK
+    psk="$WIFI_PASS"
+}
+WPA
+fi
+sed -i '/^has_config_wifi/s/= 0/= 1/' /etc/config/_ht_sw_settings.ini 2>/dev/null
+[ -n "$WIFI_SSID" ] && sed -i "s/^wifi_ssid .*/wifi_ssid                      = $WIFI_SSID/" /etc/config/_ht_sw_settings.ini 2>/dev/null
+[ -n "$WIFI_PASS" ] && sed -i "s/^wifi_pwd .*/wifi_pwd                       = $WIFI_PASS/" /etc/config/_ht_sw_settings.ini 2>/dev/null
+
+# WiFi LOCK: keep wlan0 on the configured SSID only; never let the native scan
+# logic drift onto an open/foreign AP (e.g. an open "free" network). If it ever
+# drifts or drops, re-assert the cam.conf SSID via the native station helper.
+if [ -n "$WIFI_SSID" ]; then
+(
+  sleep 30
+  while true; do
+    ST=`wpa_cli -iwlan0 status 2>/dev/null | sed -n 's/^wpa_state=//p'`
+    CUR=`wpa_cli -iwlan0 status 2>/dev/null | sed -n 's/^ssid=//p'`
+    if [ "$ST" = "COMPLETED" ] && [ "$CUR" = "$WIFI_SSID" ]; then
+      sleep 30; continue
+    fi
+    [ -x /usr/sbin/station_connect.sh ] && /usr/sbin/station_connect.sh 3 "$WIFI_SSID" "$WIFI_PASS" >/dev/null 2>&1
+    sleep 20
+  done
+) &
+fi
+
+# Recording enabled by default on a fresh camera (webui can turn it off). rec_on default
+[ -f /etc/config/rec_on ] || echo 1 > /etc/config/rec_on
+# MOTION-REC-FIX: open native recorder channel + enable detection at boot.
+# anyka resets record_switch=0 (and can reset md_switch); re-assert them BEFORE anyka
+# reads its config, so native_sd_record works (CHN2 open) and frame-diff MD runs.
+sed -i "s/^record_switch.*/record_switch                  = 1/; s/^md_switch.*/md_switch                      = 1/; s/^md_sensitivity.*/md_sensitivity                 = 2/" /etc/config/_ht_sw_settings.ini 2>/dev/null
+
+# RTSP: leave anyka's native rtsp_demo on its stock port :554 (rtsp_port=554 comes from the
+# baked ini, same as cam3). An earlier dev build moved it to :1554 behind an auth front
+# (rtspd) to add a password + 60s keepalive; that left a DEAD :1554 backend and made cam2
+# reboot repeatedly overnight, while cam3 (plain native RTSP) stayed up. Reverted here.
+# Do NOT re-add a 1554 override without fixing the rtspd backend first.
+
+# Status LED control script (respects on/off argument)
+cat << 'LEDEOF' > /tmp/state_led.sh
+#!/bin/sh
+led=/sys/class/leds/state_led
+echo none > ${led}/trigger 2>/dev/null
+# The saved preference always wins: anyka_ipc calls "state_led.sh on" every time IT starts.
+grep -q '^state_led_switch *= *0' /etc/config/_ht_sw_settings.ini 2>/dev/null && set -- off
+if [ "$1" = "off" ]; then echo 0 > ${led}/brightness 2>/dev/null; else echo 1 > ${led}/brightness 2>/dev/null; fi
+exit 0
+LEDEOF
+chmod +x /tmp/state_led.sh
+mount --bind /tmp/state_led.sh /usr/sbin/state_led.sh 2>/dev/null
+sh /usr/sbin/state_led.sh on 2>/dev/null
+
+# Telnet 23 (master password via shadow)
+cat > /tmp/shadow << 'SH'
+root:$1$lsccam01$8PCGooAhSnChlLby/3c12/:18943:0:99999:7:::
+bin:*:10933:0:99999:7:::
+daemon:*:10933:0:99999:7:::
+nobody:*:10933:0:99999:7:::
+SH
+mount --bind /tmp/shadow /etc/config/shadow 2>/dev/null
+mount --bind /tmp/shadow /usr/local/shadow 2>/dev/null
+pgrep -f 'telnetd -p 23' >/dev/null || /usr/sbin/telnetd -p 23 &
+
+# Speaker amplifier GPIO 69
+echo 69 > /sys/class/gpio/export 2>/dev/null
+echo out > /sys/class/gpio/gpio69/direction 2>/dev/null
+echo 1 > /sys/class/gpio/gpio69/value 2>/dev/null
+
+# WebUI: ALWAYS refresh /etc/config/www from the baked UI so a firmware update
+# brings the new web interface too (camweb serves /etc/config/www).
+if [ -f /usr/local/www/index.html ]; then
+  mkdir -p /etc/config/www; cp -f /usr/local/www/index.html /etc/config/www/index.html
+fi
+
+# Network: DHCP by default, static only if STATIC_IP set. DNS fallback if none.
+(
+  sleep 12
+  if [ -n "$STATIC_IP" ]; then
+    # Runs forever: the stock WiFi watchdog can start udhcpc on a router outage, which takes
+    # the static address away (this loop used to give up after 10 min -> camera gone for good).
+    GW=`echo "$STATIC_IP" | cut -d. -f1-3`.1
+    while true; do
+      CUR=`ifconfig wlan0 2>/dev/null | grep -o 'inet addr:[0-9.]*' | cut -d: -f2`
+      if [ "$CUR" != "$STATIC_IP" ]; then
+        killall udhcpc 2>/dev/null
+        ifconfig wlan0 "$STATIC_IP" netmask 255.255.255.0 up 2>/dev/null
+      fi
+      route -n 2>/dev/null | grep -q '^0\.0\.0\.0 ' || route add default gw "$GW" 2>/dev/null
+      sleep 5
+    done
+  else
+    # DHCP mode: ensure DNS fallback if DHCP gave none
+    k=0
+    while [ $k -lt 24 ]; do
+      if [ ! -s /etc/resolv.conf ] || ! grep -q nameserver /etc/resolv.conf 2>/dev/null; then
+        echo "nameserver $DNS_FALLBACK" > /etc/resolv.conf 2>/dev/null
+      fi
+      k=$((k+1)); sleep 5
+    done
+  fi
+) &
+
+# Network guard (last resort). The gateway must have answered once since boot, so a camera
+# in setup mode or with a ping-less router is never touched. Gateway silent 3 min ->
+# reassociate; 30 min -> one reboot, at most once per 6 h (stamp survives reboot).
+(
+  sleep 120; bad=0; GWL=""
+  while true; do
+    G=`route -n 2>/dev/null | awk '$1=="0.0.0.0"{print $2; exit}'`
+    if [ -n "$G" ] && ping -c 1 -W 3 "$G" >/dev/null 2>&1; then
+      GWL=$G; bad=0
+    elif [ -n "$GWL" ]; then
+      bad=$((bad + 1))
+      if [ $((bad % 6)) -eq 0 ]; then
+        wpa_cli -i wlan0 reassociate >/dev/null 2>&1
+        if [ -z "$STATIC_IP" ] && [ -z "$G" ]; then killall udhcpc 2>/dev/null; udhcpc -i wlan0 -b >/dev/null 2>&1; fi
+      fi
+      if [ "$bad" -ge 60 ]; then
+        NOW=`date +%s`; LAST=`cat /etc/config/.net_reboot_at 2>/dev/null`; [ -z "$LAST" ] && LAST=0
+        if [ $((NOW - LAST)) -ge 21600 ]; then
+          echo "$NOW" > /etc/config/.net_reboot_at; sync; reboot
+        fi
+        bad=30
+      fi
+    fi
+    sleep 30
+  done
+) &
+
+# SD hotswap watcher: mount + resume recording on insert; stop recording + umount on removal.
+(
+  while true; do
+    if [ -b /dev/mmcblk0p1 ] || [ -b /dev/mmcblk0 ]; then
+      if ! mount | grep -q ' /mnt '; then
+        /usr/sbin/tf_mount.sh 2>/dev/null
+        mkdir -p /mnt/DCIM/record /mnt/DCIM/.record_tmp 2>/dev/null
+        touch /tmp/sd_ready
+        # SD (re)inserted -> resume native recording (unless user turned it off)
+        if [ "`cat /etc/config/rec_on 2>/dev/null`" != "0" ] && [ -x /usr/local/snap_send ]; then
+          /usr/local/snap_send "RECORD 1" 2>/dev/null
+        fi
+      fi
+    else
+      if [ -f /tmp/sd_ready ]; then
+        # SD removed -> stop the native recorder FIRST so it can't jam writing to a
+        # gone mount (native SD recorder wedges otherwise), then lazy-umount.
+        [ -x /usr/local/snap_send ] && /usr/local/snap_send "RECORD 0" 2>/dev/null
+        sync; umount -l /mnt 2>/dev/null; rm -f /tmp/sd_ready
+      fi
+    fi
+    sleep 3
+  done
+) &
+
+# Recording housekeeping: keep continuous recording rolling by deleting the oldest
+# clips when the card fills up (circular retention). Only touches /mnt/DCIM/record.
+(
+  while true; do
+    if mount | grep -q ' /mnt '; then
+      FREE=`df -k /mnt 2>/dev/null | awk 'NR==2{print $4}'`
+      while [ -n "$FREE" ] && [ "$FREE" -lt 204800 ]; do
+        OLD=`ls -1tr /mnt/DCIM/record/*/*.mp4 2>/dev/null | head -1`
+        [ -z "$OLD" ] && break
+        rm -f "$OLD" "$OLD".* 2>/dev/null
+        FREE=`df -k /mnt 2>/dev/null | awk 'NR==2{print $4}'`
+      done
+      # Clips cut off by a power loss or reboot stay in .record_tmp forever (never finalized,
+      # never moved to record/): drop files > 1 day old. Never the newest clip and its sidecars:
+      # one started before NTP set the clock (1970 mtime) would look ancient.
+      NEW=`ls -1t /mnt/DCIM/.record_tmp/*.mp4 2>/dev/null | head -1`
+      for f in `find /mnt/DCIM/.record_tmp -type f -mtime +1 2>/dev/null`; do
+        case "$f" in "$NEW"*) [ -n "$NEW" ] && continue ;; esac
+        rm -f "$f"
+      done
+    fi
+    sleep 60
+  done
+) &
+
+# NTP time sync. After a power loss the router often comes up later than the camera, and a
+# single try at boot then left the clock wrong until the next reboot. Retry every 30 s until
+# it works, then resync every 6 h. (ntpd -q gives up by itself after ~10 s; timeout is a safety net.)
+( sleep 25
+  while true; do
+    ok=0
+    for s in 0.pool.ntp.org pool.ntp.org time.google.com; do timeout 20 ntpd -nq -p "$s" >/dev/null 2>&1 && { ok=1; break; }; done
+    if [ "$ok" = 1 ]; then hwclock -w 2>/dev/null; sleep 21600; else sleep 30; fi
+  done ) &
+
+# Motion detection + recording is handled by the hook (frame-diff + native_sd_record).
+# (shell motionrec.sh retired - hook does it in-process)
+
+# mDNS responder (hostname.local) - on unless MDNS_ENABLE=0
+if [ "$MDNS_ENABLE" != "0" ]; then pgrep -f /usr/local/mdnsd >/dev/null || ( /usr/local/mdnsd wlan0 ) & fi
+
+# ONVIF device service (if enabled)
+if [ "$ONVIF_ENABLE" = "1" ]; then pgrep -f /usr/local/onvifd >/dev/null || ( /usr/local/onvifd wlan0 ) & fi
+
+# Factory button handler (short=chime, long=reboot; override via /etc/config/btn_*.sh)
+pgrep -f /usr/local/buttond >/dev/null || ( /usr/local/buttond ) &
+pgrep -f rec_daemon >/dev/null || ( /usr/local/rec_daemon.sh ) &
+
+# RTSP auth front (rtspd) removed — see the RTSP note above. anyka's native rtsp_demo
+# owns :554 directly (rtsp://<ip>:554/main_ch), the stable config cam3 runs.
+
+# RTSP self-heal: the minimal native rtsp_demo (a thread inside anyka_ipc) can fail two ways:
+#   (a) CRASH  - stops listening on :554, or
+#   (b) WEDGE  - keeps listening and accepts TCP (clients go ESTABLISHED), but the server
+#                thread hangs and never answers, so go2rtc/VLC get no media / "i/o timeout".
+# A plain "is :554 listening" check MISSES the wedge (confirmed on cam3: :554 listened while
+# DESCRIBE was totally silent). So we HEALTH-PROBE with a real DESCRIBE and require a
+# "RTSP/1.0 200" reply. DESCRIBE alone creates no session, so it leaves no CLOSE_WAIT. If it
+# stays unhealthy for 2 probes (~45 s) while anyka_ipc is alive, restart anyka_ipc (the app watchdog
+# respawns it and rtsp_demo rebinds within ~15s). Grace delay + consecutive-miss count +
+# growing cooldown (60 s .. 15 min) keep it from ever looping.
+# busybox `nc -w` limits CONNECT only: on a wedged server nc waits forever, so `timeout` is
+# what bounds the probe (verified on a real wedge 2026-12-03: plain nc hung, this failed in 6s).
+rtsp_ok() {
+  printf 'DESCRIBE rtsp://127.0.0.1:554/main_ch RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n' \
+    | timeout 6 nc -w 5 127.0.0.1 554 2>/dev/null | grep -q 'RTSP/1.0 200'
+} 2>/dev/null
+# Last-resort reboot: at most once per 30 min and never in the first 10 min after boot (that
+# also bounds it while the clock is wrong before NTP). $1 = reason, kept in the persistent log.
+guarded_reboot() {
+  NOW=`date +%s`; LAST=`cat /etc/config/.rtsp_reboot_at 2>/dev/null`; [ -z "$LAST" ] && LAST=0
+  [ "`cut -d. -f1 /proc/uptime`" -ge 600 ] || return 1
+  [ $((NOW - LAST)) -ge 1800 ] || [ "$NOW" -lt "$LAST" ] || return 1
+  { echo "=== `date` $1 -> REBOOT ==="; dmesg | tail -15; } >> /etc/config/rtsp_crash.log 2>/dev/null
+  echo "`date +%H:%M:%S` $1 -> REBOOT" >> /tmp/rtsp_heal.log
+  echo "$NOW" > /etc/config/.rtsp_reboot_at 2>/dev/null; sync; reboot
+}
+(
+  sleep 90
+  miss=0; n=0; cool=60; good=0; gone=0
+  while true; do
+    P=`pidof anyka_ipc`
+    if [ -z "$P" ]; then
+      # anyka_ipc not running at all. Seen on cam2 2026-12-08: /etc/config was full, service.sh
+      # could not copy _ht_process.ini, the app watchdog got an empty process list and never
+      # started anyka. (Restarting the app watchdog is no way out: it holds /dev/watchdog.)
+      # After ~3 min: repair the list (make room by dropping our own crash log if needed), reboot.
+      gone=$((gone + 1))
+      if [ "$gone" -ge 9 ]; then
+        if ! cmp -s /usr/local/_ht_process.ini /etc/config/_ht_process.ini; then
+          FREEK=`df -k /etc/config 2>/dev/null | awk 'NR==2{print $4}'`
+          [ -n "$FREEK" ] && [ "$FREEK" -lt 24 ] && rm -f /etc/config/rtsp_crash.log
+          cp -f /usr/local/_ht_process.ini /etc/config/_ht_process.ini 2>/dev/null; sync
+        fi
+        guarded_reboot "anyka_ipc not running for `expr $gone \* 20` s (process list ok: `cmp -s /usr/local/_ht_process.ini /etc/config/_ht_process.ini && echo yes || echo no`)"
+      fi
+    else
+      gone=0
+      RSS=`grep VmRSS /proc/$P/status 2>/dev/null | grep -o '[0-9]*'`
+      FDS=`ls /proc/$P/fd 2>/dev/null | wc -l`
+      L554=`netstat -tln 2>/dev/null | grep -c ':554 '`
+      if rtsp_ok; then HLT=1; else HLT=0; fi
+      n=$((n + 1))
+      # sample the trend every ~1 min to tmpfs (no flash wear), keep it bounded
+      [ $((n % 3)) -eq 0 ] && echo "`date +%H:%M:%S` up=`cut -d. -f1 /proc/uptime` rss=${RSS} fds=${FDS} l554=${L554} ok=${HLT}" >> /tmp/rtsp_mon.log
+      [ $((n % 120)) -eq 0 ] && { tail -200 /tmp/rtsp_mon.log > /tmp/rtsp_mon.1 2>/dev/null; mv /tmp/rtsp_mon.1 /tmp/rtsp_mon.log 2>/dev/null; }
+      if [ "$HLT" = "1" ]; then
+        miss=0; good=$((good + 1)); [ "$good" -ge 90 ] && cool=60
+      else
+        good=0
+        miss=$((miss + 1))
+        if [ "$miss" -ge 2 ]; then
+          # crash OR wedge: save context to a PERSISTENT log (one write per event) so we can
+          # see the mechanism (crash = not listening; wedge = listening but no DESCRIBE 200;
+          # leak = rss/fds/close_wait trending up), then restart.
+          ES=`netstat -tn 2>/dev/null | grep ':554 ' | grep -c ESTABLISHED`
+          CW=`netstat -tn 2>/dev/null | grep ':554 ' | grep -c CLOSE_WAIT`
+          if [ "$L554" = "1" ]; then KIND="WEDGE (listening, no DESCRIBE 200)"; else KIND="CRASH (:554 not listening)"; fi
+          {
+            echo "=== RTSP UNHEALTHY `date` up=`cut -d. -f1 /proc/uptime`s -> $KIND ==="
+            echo "anyka pid=$P rss=${RSS}kB fds=${FDS} est=${ES} close_wait=${CW} memfree=`sed -n 's/^MemFree:[^0-9]*\([0-9]*\).*/\1/p' /proc/meminfo`kB"
+            echo "-- trailing samples --"; tail -10 /tmp/rtsp_mon.log 2>/dev/null
+          } >> /etc/config/rtsp_crash.log
+          echo "`date +%H:%M:%S` RTSP unhealthy ($KIND) -> restart anyka_ipc (ctx saved)" >> /tmp/rtsp_heal.log
+          tail -c 8192 /etc/config/rtsp_crash.log > /tmp/rc.1 2>/dev/null && cp /tmp/rc.1 /etc/config/rtsp_crash.log
+          kill $P 2>/dev/null
+          # The kill does not always free it: on cam3 (2026-12-08 04:12) the encoder thread stayed
+          # stuck in the kernel venc driver (D state, wchan=down), anyka_ipc stayed a zombie with
+          # the same pid, the app watchdog never respawned it and RTSP was dead for 5 h. Only a
+          # reboot frees such a thread -> reboot, at most once per 30 min and not in the first
+          # 10 min after boot (also bounds it if the clock is wrong before NTP).
+          k=0; while [ "$k" -lt 8 ] && [ "`pidof anyka_ipc`" = "$P" ]; do sleep 5; k=$((k + 1)); done
+          [ "`pidof anyka_ipc`" = "$P" ] && guarded_reboot "anyka_ipc pid $P did not exit after kill (`grep State /proc/$P/status`)"
+          miss=0
+          sleep $cool; [ "$cool" -lt 900 ] && cool=$((cool * 2))   # back off if it does not help
+        fi
+      fi
+    fi
+    sleep 20
+  done
+) &
+
+# MQTT publisher (only if a broker is configured)
+if [ -n "$MQTT_BROKER" ]; then
+  export MQTT_BROKER MQTT_PORT MQTT_TOPIC MQTT_USER MQTT_PASS
+  pgrep -f /usr/local/mqttpub >/dev/null || ( /usr/local/mqttpub ) &
+fi
+
+
+# 8. NTP cas sync (na pozadi, raz po boote)
+(
+  sleep 25
+  for s in 0.pool.ntp.org 1.pool.ntp.org pool.ntp.org; do
+    ntpd -nq -p "$s" 2>/dev/null && break
+  done
+  hwclock -w 2>/dev/null
+  echo "[$(date)] NTP sync done" >> /tmp/autorun.log
+) &

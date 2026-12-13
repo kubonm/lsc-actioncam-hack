@@ -1,0 +1,154 @@
+--- a/sbin/service.sh
++++ b/sbin/service.sh
+@@ -1,3 +1,6 @@
+ #! /bin/sh
++# TZ-FIX for camweb time display
++export TZ="$(cat /etc/config/TZ 2>/dev/null)"
++[ -z "$TZ" ] && export TZ="CET-1CEST,M3.5.0,M10.5.0/3"
+ ### BEGIN INIT INFO
+ # File:				service.sh	
+@@ -34,4 +37,5 @@
+ 	echo "start service......"
+ 	#cmd_serverd
++	echo 69 > /sys/class/gpio/export 2>/dev/null; echo out > /sys/class/gpio/gpio69/direction 2>/dev/null; echo 1 > /sys/class/gpio/gpio69/value 2>/dev/null
+ 	cmdserver &
+ 	
+@@ -51,4 +55,5 @@
+ 	msgserver &
+ 	sleep 1
++	export LD_PRELOAD=/usr/lib/libsnap_hook.so
+ 	/usr/bin/watchdog &
+ }
+@@ -93,7 +98,11 @@
+ 	GET_LOG_FILE=_ht_get_log.conf
+ 	#start ftp server, dir=root r/w, -t 600s(timeout)
++
+ 	tcpsvd 0 21 ftpd -w / -t 1800 &
+ 	telnetd &
+-	cp /usr/local/shadow /etc/config/shadow -f
++
++	if test ! -f "/etc/config/shadow" ; then
++		cp /usr/local/shadow /etc/config/shadow -f
++	fi
+ 	touch /etc/config/log_dump
+ 	if test -f "/etc/config/log_debug" ;then
+@@ -101,8 +110,18 @@
+ 	fi
+ 	# 1.临时先挂载一下 TF 卡先
++
+ 	sh /usr/sbin/tf_mount.sh
+ 	check_del_recover_file
+ 	# 2.拷贝产测模式标识文件。
+-	dd if="/mnt/${FACTORY_MODE_FILE}" of="/tmp/${FACTORY_MODE_FILE}" bs=1024 count=1
++
++											# Load Factory Mode: check /mnt/ first (SD card), then fallback to /etc/config/, then /usr/local/
++	if test -f "/mnt/${FACTORY_MODE_FILE}" ; then
++		dd if="/mnt/${FACTORY_MODE_FILE}" of="/tmp/${FACTORY_MODE_FILE}" bs=1024 count=1
++	elif test -f "/etc/config/${FACTORY_MODE_FILE}" ; then
++		cp "/etc/config/${FACTORY_MODE_FILE}" "/tmp/${FACTORY_MODE_FILE}"
++	elif test -f "/usr/local/${FACTORY_MODE_FILE}" ; then
++		cp "/usr/local/${FACTORY_MODE_FILE}" "/tmp/${FACTORY_MODE_FILE}"
++	fi
++
+ 	if test -f "/tmp/${FACTORY_MODE_FILE}" ;then
+ 		echo "Load Factory File."
+@@ -113,16 +132,20 @@
+ 	fi
+ 	# 3.拷贝AP模式标识文件。
+-	dd if="/mnt/${AP_MODE_FILE}" of="/tmp/${AP_MODE_FILE}" bs=1024 count=1
+-	if test -f "/tmp/${AP_MODE_FILE}" ;then
+-		echo "Load AP Mode File."
+-		cp "/tmp/${AP_MODE_FILE}" /etc/config/hostapd.conf -rf
+-		cp /mnt/hostapd /tmp/
++
++	if test -f "/mnt/${AP_MODE_FILE}" ; then
++		dd if="/mnt/${AP_MODE_FILE}" of="/tmp/${AP_MODE_FILE}" bs=1024 count=1
++		if test -f "/tmp/${AP_MODE_FILE}" ;then
++			echo "Load AP Mode File."
++			cp "/tmp/${AP_MODE_FILE}" /etc/config/hostapd.conf -rf
++			cp /mnt/hostapd /tmp/
++		fi
+ 	fi
+ 	# 4.拷贝IQ以及音频调试标识文件。
+-	dd if="/mnt/${AV_TUNING_FILE}" of="/tmp/${AV_TUNING_FILE}" bs=1024 count=1
+-	if test -f "/tmp/${AV_TUNING_FILE}" ;then
+-		echo "Load AV Ctrl Mode File."
++
++	if test -f "/mnt/${AV_TUNING_FILE}" ; then
++		dd if="/mnt/${AV_TUNING_FILE}" of="/tmp/${AV_TUNING_FILE}" bs=1024 count=1
+ 	fi
+ 	# 5.初始化以太网各个驱动
++
+ 	sh /usr/sbin/ethernet.sh 
+ 
+@@ -147,4 +170,70 @@
+ 	sh /tmp/drop_caches.sh &
+ 	echo 0 > /tmp/camera_start_times
++
++	# Hermetic Tuya Cloud Killswitch
++	echo "127.0.0.1 localhost" > /tmp/hosts
++	echo "127.0.0.1 a1.tuyaeu.com a1.tuyaus.com a1.tuyacn.com mq.tuyaeu.com tuya.com tuyaeu.com ais-eu.tuyaeu.com" >> /tmp/hosts
++	mount --bind /tmp/hosts /etc/hosts 2>/dev/null
++
++	# Hostname initialization
++	if [ -f /etc/config/hostname ]; then
++		hostname $(cat /etc/config/hostname)
++	else
++		hostname lscactioncam
++	fi
++
++	# Wi-Fi Connection Announcer: plays CINK-CINK strictly AFTER cvak-cvak calibration and Wi-Fi connect
++	(
++		TIMEOUT=150
++		while ([ ! -f /tmp/boot_cink_done ] || [ ! -f /tmp/camera_calibrated ]) && [ $TIMEOUT -gt 0 ]; do
++			usleep 100000
++			TIMEOUT=$((TIMEOUT-1))
++		done
++		while true; do
++			if wpa_cli -i wlan0 status 2>/dev/null | grep -q 'wpa_state=COMPLETED'; then
++				GW=$(ip route 2>/dev/null | grep default | awk '{print $3}')
++				if [ -n "$GW" ] && ping -c 1 -W 1 "$GW" >/dev/null 2>&1; then
++					break
++				fi
++			fi
++			usleep 200000
++		done
++		usleep 250000
++		if [ -x /usr/bin/snapcmd ]; then
++			/usr/bin/snapcmd "PLAY /usr/share/cink_cink.mp3" >/dev/null 2>&1
++		fi
++	) >/dev/null 2>&1 &
++
++	# Start LCS-IndoorCam-Hack Daemons (WebUI port 81 and Button Daemon)
++	if [ -x /usr/bin/camweb ]; then
++route add -net 224.0.0.0 netmask 240.0.0.0 dev wlan0 2>/dev/null &
++		/usr/bin/camweb 81 >/dev/null 2>&1 &
++	fi
++	if [ -x /usr/bin/button_daemon ]; then
++		/usr/bin/button_daemon >/dev/null 2>&1 &
++	fi
++
++	# Wi-Fi Reconnect Watchdog (reassociates if router drops)
++	(
++		while true; do
++			sleep 60
++			GW=$(ip route 2>/dev/null | grep default | awk '{print $3}')
++			if [ -n "$GW" ]; then
++				if ! ping -c 1 -W 2 "$GW" >/dev/null 2>&1; then
++					sleep 5
++					if ! ping -c 1 -W 2 "$GW" >/dev/null 2>&1; then
++						wpa_cli -i wlan0 reassociate >/dev/null 2>&1
++						( STATIC_IP=; . /etc/config/cam.conf 2>/dev/null; [ -z "$STATIC_IP" ] ) && { killall udhcpc 2>/dev/null; udhcpc -i wlan0 -b >/dev/null 2>&1; }
++					fi
++				fi
++			fi
++		done
++	) >/dev/null 2>&1 &
++
++	# Run internal custom autorun hook from /etc/config/autorun.sh if present
++	cp /usr/local/autorun.sh /etc/config/autorun.sh 2>/dev/null
++	if test -f "/etc/config/autorun.sh" ; then
++		/bin/sh /etc/config/autorun.sh &
++	fi
+ }
+ 
