@@ -7,6 +7,16 @@ installation.
 > **Use at your own risk.** A failed write leaves the camera dead until you recover it over UART
 > (`sd/recovery/`). Keep a full backup of your own flash before you start.
 
+![WebUI with the picture and its settings](docs/webui-light.png)
+
+<details><summary>Dark theme and phone</summary>
+
+![Recordings in the dark theme](docs/webui-dark.png)
+
+![WebUI on a phone](docs/webui-phone.png)
+
+</details>
+
 ## What it does
 
 - **WebUI** on port 81 for computer and phone, light and dark: live picture, settings, recordings, logs, firmware
