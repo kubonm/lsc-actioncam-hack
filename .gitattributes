@@ -1,4 +1,3 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.mp3 binary
-sd/new/custom/bin/* binary

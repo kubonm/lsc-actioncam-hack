@@ -57,7 +57,6 @@ apply_overrides() {
     mount --bind "${CONFIG_DIR}/_ht_sw_settings.ini" /etc/config/_ht_sw_settings.ini || true
   fi
   # mount --bind "${CONFIG_DIR}/factory_cfg.ini" /usr/local/factory_cfg.ini || true
-  mount --bind "${CONFIG_DIR}/onvif_simple_server.conf" /usr/local/etc/onvif_simple_server.conf || true
   touch "${SD_DIR}/logs/anyka_debug.${DATETIME}.log"
   touch /etc/config/log_debug
   mount --bind "${SD_DIR}/logs/anyka_debug.${DATETIME}.log" /etc/config/log_debug || true

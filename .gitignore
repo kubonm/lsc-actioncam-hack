@@ -30,8 +30,5 @@ uImage
 /dev/
 __pycache__/
 *.pyc
-/dist/
-ptzlib/cmake-build-debug/
-ptzlib/dist/
 /sd/new/backup/
 /sd/new/custom/state/

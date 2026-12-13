@@ -88,7 +88,6 @@ Only the application partition `mtd7` is ever written. Bootloader, kernel and ro
 | `sd/new/` | SD card for the first installation |
 | `sd/recovery/` | recovery of a dead camera over UART |
 | `firmware/` | `package.py`: files for a release, `publish.py`: local archive of released images |
-| `ptzlib/`, `docker/` | `ptzctl` for models with a motor, from the upstream project |
 
 A firmware version is the short hash of the commit it was built from.
 
@@ -100,8 +99,8 @@ A firmware version is the short hash of the commit it was built from.
 
 ## Credits
 
-Based on [tasarren/lsc-tuya-toolkit](https://github.com/tasarren/lsc-tuya-toolkit) (the SD card kit, `ptzlib/` and
-`docker/` come from there) and through it on [guino/LSCOutdoor1080P](https://github.com/guino/LSCOutdoor1080P).
+Based on [tasarren/lsc-tuya-toolkit](https://github.com/tasarren/lsc-tuya-toolkit) (the SD card kit comes
+from there) and through it on [guino/LSCOutdoor1080P](https://github.com/guino/LSCOutdoor1080P).
 Recovery notes also use [berobloom/LSC-1080p-Anyka-Decloud](https://github.com/berobloom/LSC-1080p-Anyka-Decloud).
 
 Not affiliated with LSC, Action, Tuya or Anyka. No license has been chosen yet.

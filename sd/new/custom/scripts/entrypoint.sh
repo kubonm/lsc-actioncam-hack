@@ -103,7 +103,6 @@ log "DATE IS: $(date)"
 /bin/sh "${SCRIPTS_DIR}/ftp.sh" >/dev/null 2>&1 &
 /bin/sh "${SCRIPTS_DIR}/offline.sh" >/dev/null 2>&1 &
 /bin/sh "${SCRIPTS_DIR}/wifi_apply.sh" >/dev/null 2>&1 &
-/bin/sh "${SCRIPTS_DIR}/onvif.sh" >/dev/null 2>&1 &
 
 # Wait until any RTSP port is open
 wait_rtsp_listening 30
