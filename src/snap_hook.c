@@ -16,6 +16,12 @@
 #include <errno.h>
 #include "chime_g711a.h"   /* embedded ding-dong chime: chime_g711a[] (A-law) + chime_g711u[] (u-law), 8kHz mono */
 
+/* Addresses of functions inside anyka_ipc. build.sh looks every A(function) up in the symbol table of
+   the anyka_ipc that goes into the image, so the same source fits each vendor version that has
+   these functions. (Calling them by name does not work from a preloaded library.) */
+#include "anyka_addr.h"
+#define A(function) ((uintptr_t)ADDR_##function)
+
 /* Direct dynamic symbol declarations from anyka_ipc */
 extern int IPC_APP_get_snapshot(char *out_buf, int *out_len) __attribute__((weak));
 extern int ht_video_codec_snap_picture(int channel, char **out_buf) __attribute__((weak));
@@ -33,8 +39,8 @@ extern int ht_video_codec_set_sharp(int val) __attribute__((weak));
 /* Real absolute addresses (anyka_ipc 6fe2b740); the weak externs resolved to NULL
    under LD_PRELOAD into the non-PIE exe, so SPKVOL/MICVOL were no-ops. set_ao_volume
    takes a 0..100 speaker volume (-> ak_ao_set_volume + ak_ao_set_gain). */
-static int (*ht_audio_codec_set_ai_volume)(int) = (int(*)(int))0x000b29b0;
-static int (*ht_audio_codec_set_ao_volume)(int) = (int(*)(int))0x000b2898;
+static int (*ht_audio_codec_set_ai_volume)(int) = (int(*)(int))A(ht_audio_codec_set_ai_volume);
+static int (*ht_audio_codec_set_ao_volume)(int) = (int(*)(int))A(ht_audio_codec_set_ao_volume);
 
 /* IPC_APP_set functions taking integer arguments */
 extern int IPC_APP_set_siren_onoff(int onoff) __attribute__((weak));
@@ -55,45 +61,45 @@ typedef void (*rec_onoff_fn)(int);
 /* 0x103c48 = set_sd_record_onoff (arms but needs continuous mode to write).
    0x103dc0 = IPC_APP_set_sd_record_mode: mode 1=continuous(writes) 0=event(stops).
    Toggling record_mode live gives motion-gated clips. */
-static rec_onoff_fn native_sd_record  = (rec_onoff_fn)0x00103c48;
-static rec_onoff_fn native_sd_recmode = (rec_onoff_fn)0x00103dc0;
+static rec_onoff_fn native_sd_record  = (rec_onoff_fn)A(IPC_APP_set_sd_record_onoff);
+static rec_onoff_fn native_sd_recmode = (rec_onoff_fn)A(IPC_APP_set_sd_record_mode);
 /* B = native EVENT recording. ht_record_alarm_start(0)/stop(0) are the proper
    motion-event record path (manage storage correctly; safely return -1 if the
    record subsystem is not initialised, so they cannot crash). Used in event mode
    (ini record_mode=0, record_switch=1, alarm_record_time=60). */
-static rec_onoff_fn native_alarm_start = (rec_onoff_fn)0x000bbe94;
-static rec_onoff_fn native_alarm_stop  = (rec_onoff_fn)0x000bbf7c;
-static rec_onoff_fn native_manual_start = (rec_onoff_fn)0x000bc04c;
-static rec_onoff_fn native_manual_stop  = (rec_onoff_fn)0x000bc0dc;
+static rec_onoff_fn native_alarm_start = (rec_onoff_fn)A(ht_record_alarm_start);
+static rec_onoff_fn native_alarm_stop  = (rec_onoff_fn)A(ht_record_alarm_stop);
+static rec_onoff_fn native_manual_start = (rec_onoff_fn)A(ht_record_manual_start);
+static rec_onoff_fn native_manual_stop  = (rec_onoff_fn)A(ht_record_manual_stop);
 /* Native SD event-storage lifecycle (mirrors native motion handler @0xe664c):
    tuya_ipc_start_storage(2) before alarm_start, tuya_ipc_stop_storage(2) after alarm_stop. */
-static rec_onoff_fn tuya_start_storage = (rec_onoff_fn)0x002751cc;
-static rec_onoff_fn tuya_stop_storage  = (rec_onoff_fn)0x0027529c;
+static rec_onoff_fn tuya_start_storage = (rec_onoff_fn)A(tuya_ipc_start_storage);
+static rec_onoff_fn tuya_stop_storage  = (rec_onoff_fn)A(tuya_ipc_stop_storage);
 
 /* Native software-luminance day/night (ps_mode=1, same as original FW). Dynsym addrs. */
-static int (*native_is_night)(void) = (int(*)(void))0x000d6588; /* ht_night_mode_check_is_night */
-static int (*native_cur_lumi)(void) = (int(*)(void))0x00122d44; /* ak_vpss_get_cur_lumi */
+static int (*native_is_night)(void) = (int(*)(void))A(ht_night_mode_check_is_night); /* ht_night_mode_check_is_night */
+static int (*native_cur_lumi)(void) = (int(*)(void))A(ak_vpss_get_cur_lumi); /* ak_vpss_get_cur_lumi */
 /* Native image/codec setters by absolute address (anyka_ipc 6fe2b740). The weak
    externs stay NULL under LD_PRELOAD, so call the real functions directly. These are
    ht_video_codec_* (same family as snap_picture) -> callable from the hook thread. */
 typedef int (*img_fn)(int);
-static img_fn vc_flip    = (img_fn)0x000c0574;  /* ht_video_codec_set_flip */
-static img_fn vc_mirror  = (img_fn)0x000c05f8;  /* ht_video_codec_set_mirror */
-static img_fn vc_bright  = (img_fn)0x000c075c;  /* ht_video_codec_set_brightness */
-static img_fn vc_contr   = (img_fn)0x000c0814;  /* ht_video_codec_set_contrast */
-static img_fn vc_sharp   = (img_fn)0x000c0870;  /* ht_video_codec_set_sharp */
-static img_fn ipc_flip   = (img_fn)0x00102770;  /* IPC_APP_set_flip_onoff */
-static img_fn ipc_wdr    = (img_fn)0x001028ec;  /* IPC_APP_set_wdr_onoff */
+static img_fn vc_flip    = (img_fn)A(ht_video_codec_set_flip);  /* ht_video_codec_set_flip */
+static img_fn vc_mirror  = (img_fn)A(ht_video_codec_set_mirror);  /* ht_video_codec_set_mirror */
+static img_fn vc_bright  = (img_fn)A(ht_video_codec_set_brightness);  /* ht_video_codec_set_brightness */
+static img_fn vc_contr   = (img_fn)A(ht_video_codec_set_contrast);  /* ht_video_codec_set_contrast */
+static img_fn vc_sharp   = (img_fn)A(ht_video_codec_set_sharp);  /* ht_video_codec_set_sharp */
+static img_fn ipc_flip   = (img_fn)A(IPC_APP_set_flip_onoff);  /* IPC_APP_set_flip_onoff */
+static img_fn ipc_wdr    = (img_fn)A(IPC_APP_set_wdr_onoff);  /* IPC_APP_set_wdr_onoff */
 static int g_want_flip = 0, g_want_mirror = 0;
 static void apply_orientation(void);
-static img_fn vc_flipmir1 = (img_fn)0x000c067c;  /* ht_video_codec_set_flip_and_mirror: ONE arg (0=none, 1=both=180) */
+static img_fn vc_flipmir1 = (img_fn)A(ht_video_codec_set_flip_and_mirror);  /* ht_video_codec_set_flip_and_mirror: ONE arg (0=none, 1=both=180) */
 static int g_cur_flip = 0, g_cur_mirror = 0;
 /* Canonical orientation apply - mirrors native ht_sw_param_set_flip_mirror(0xe0f18)
    selection (minus the PTZ update). The combined setter takes ONE arg, so flip-only
    and mirror-only MUST use the dedicated setters; set_flip_and_mirror is only for
    both-on (180) or both-off. Passing (flip,mirror) to it was the bug that made
    mirror a no-op and flip behave like 180. */
-static int (*vc_set_effect)(int,int) = (int(*)(int,int))0x000c08cc; /* ht_video_codec_set_effect(8, bitmask) */
+static int (*vc_set_effect)(int,int) = (int(*)(int,int))A(ht_video_codec_set_effect); /* ht_video_codec_set_effect(8, bitmask) */
 static void apply_fm(int flip, int mirror) {
     /* set_effect type 8 = orientation bitmask: bit0=flip(V), bit1=mirror(H), 3=180. */
     vc_set_effect(8, (flip ? 1 : 0) | (mirror ? 2 : 0));
@@ -107,18 +113,18 @@ extern int IPC_APP_format_sd(void) __attribute__((weak));
    ht_audio_codec_play_audio_file_v1 returns BUSY for user-triggered playback, so
    the chime goes through the talk/ADEC path instead (set_talk(1)+talk_open ->
    play_talk_data(G711) -> talk_close+set_talk(0)). */
-static int (*ht_set_talk)(int)        = (int(*)(int))0x000b351c;       /* ht_media_service_set_talk */
-static int (*ht_talk_open)(void)      = (int(*)(void))0x000b2680;      /* ht_audio_codec_talk_open  */
-static int (*ht_talk_close)(void)     = (int(*)(void))0x000b270c;      /* ht_audio_codec_talk_close */
-static int (*ht_play_talk)(void*,int) = (int(*)(void*,int))0x000b2788; /* ht_audio_codec_play_talk_data */
+static int (*ht_set_talk)(int)        = (int(*)(int))A(ht_media_service_set_talk);       /* ht_media_service_set_talk */
+static int (*ht_talk_open)(void)      = (int(*)(void))A(ht_audio_codec_talk_open);      /* ht_audio_codec_talk_open  */
+static int (*ht_talk_close)(void)     = (int(*)(void))A(ht_audio_codec_talk_close);      /* ht_audio_codec_talk_close */
+static int (*ht_play_talk)(void*,int) = (int(*)(void*,int))A(ht_audio_codec_play_talk_data); /* ht_audio_codec_play_talk_data */
 /* talk_open/set_talk do NOT open the ADEC decoder — the native talk setup
    (ht_audio_codec_init + start_encode(0/1) + start_decode(0/1)) does, keyed off the
    cloud-negotiated format. In decloud nobody runs it, so the decoder play_talk_data
    feeds (handle slot base+0x120 == start_decode(1)) is never opened -> garbage audio.
    We open it ourselves: codec_init (idempotent) then start_decode(1) before feeding. */
-static int (*ht_codec_init)(void)     = (int(*)(void))0x000b04a8;      /* ht_audio_codec_init */
-static int (*ht_start_decode)(int)    = (int(*)(int))0x000b152c;       /* ht_audio_codec_start_decode(chan): 8kHz/16/mono G711 */
-static int (*ht_stop_decode)(int)     = (int(*)(int))0x000b1a10;       /* ht_audio_codec_stop_decode(chan) */
+static int (*ht_codec_init)(void)     = (int(*)(void))A(ht_audio_codec_init);      /* ht_audio_codec_init */
+static int (*ht_start_decode)(int)    = (int(*)(int))A(ht_audio_codec_start_decode);       /* ht_audio_codec_start_decode(chan): 8kHz/16/mono G711 */
+static int (*ht_stop_decode)(int)     = (int(*)(int))A(ht_audio_codec_stop_decode);       /* ht_audio_codec_stop_decode(chan) */
 static volatile int g_talk_busy  = 0; /* a talk device session (chime or WS) owns AO/ADEC */
 static volatile int g_chime_busy = 0; /* a chime is currently playing (de-dupes PING) */
 static volatile int g_talk_vol   = 100; /* speaker volume (0..100) for talk+chime; set_talk sets only ~2, we override louder. SPKVOL <n> tunes it live */
@@ -273,15 +279,15 @@ static int my_ht_gpio_write(int gpio, int val) {
 static void install_gpio_hook(void) {
     long pagesize = sysconf(_SC_PAGESIZE);
     if (pagesize <= 0) pagesize = 4096;
-    void *page = (void *)((uintptr_t)0x000a2ef0 & ~(pagesize - 1));
+    void *page = (void *)((uintptr_t)A(ht_gpio_write) & ~(pagesize - 1));
     if (mprotect(page, pagesize, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
         log_hook("mprotect failed on 0xa2ef0");
         return;
     }
-    volatile uint32_t *target = (volatile uint32_t *)0x000a2ef0;
+    volatile uint32_t *target = (volatile uint32_t *)A(ht_gpio_write);
     target[0] = 0xe51ff004; // ldr pc, [pc, #-4]
     target[1] = (uint32_t)my_ht_gpio_write;
-    __builtin___clear_cache((char *)0x000a2ef0, (char *)0x000a2ef0 + 8);
+    __builtin___clear_cache((char *)A(ht_gpio_write), (char *)A(ht_gpio_write) + 8);
     log_hook("ht_gpio_write hook installed at 0xa2ef0 (strictly 2 clicks)");
 }
 
@@ -304,33 +310,35 @@ static int my_IPC_APP_set_motion_status(int status) {
         trigger_motion_flag("IPC_APP_set_motion_status");
     }
 
-    volatile uint32_t *target = (volatile uint32_t *)0x0010a0fc;
+    volatile uint32_t *target = (volatile uint32_t *)A(IPC_APP_set_motion_status);
     target[0] = orig_motion_code[0];
     target[1] = orig_motion_code[1];
-    __builtin___clear_cache((char *)0x0010a0fc, (char *)0x0010a0fc + 8);
+    __builtin___clear_cache((char *)A(IPC_APP_set_motion_status), (char *)A(IPC_APP_set_motion_status) + 8);
 
-    int res = ((int (*)(int))0x0010a0fc)(status);
+    int res = ((int (*)(int))A(IPC_APP_set_motion_status))(status);
 
     target[0] = 0xe51ff004;
     target[1] = (uint32_t)my_IPC_APP_set_motion_status;
-    __builtin___clear_cache((char *)0x0010a0fc, (char *)0x0010a0fc + 8);
+    __builtin___clear_cache((char *)A(IPC_APP_set_motion_status), (char *)A(IPC_APP_set_motion_status) + 8);
 
     return res;
 }
 
 static int my_tuya_ipc_notify_alarm(void *snap, const char *type, int len, const char *secret) {
     trigger_motion_flag("tuya_ipc_notify_alarm");
+    /* which kind of alarm? The vendor's person detection reports through here, too */
+    { char b[96]; snprintf(b, sizeof(b), "vendor alarm, type %.40s", type ? type : "(none)"); log_hook(b); }
 
-    volatile uint32_t *target = (volatile uint32_t *)0x00275308;
+    volatile uint32_t *target = (volatile uint32_t *)A(tuya_ipc_notify_alarm);
     target[0] = orig_notify_code[0];
     target[1] = orig_notify_code[1];
-    __builtin___clear_cache((char *)0x00275308, (char *)0x00275308 + 8);
+    __builtin___clear_cache((char *)A(tuya_ipc_notify_alarm), (char *)A(tuya_ipc_notify_alarm) + 8);
 
-    int res = ((int (*)(void*, const char*, int, const char*))0x00275308)(snap, type, len, secret);
+    int res = ((int (*)(void*, const char*, int, const char*))A(tuya_ipc_notify_alarm))(snap, type, len, secret);
 
     target[0] = 0xe51ff004;
     target[1] = (uint32_t)my_tuya_ipc_notify_alarm;
-    __builtin___clear_cache((char *)0x00275308, (char *)0x00275308 + 8);
+    __builtin___clear_cache((char *)A(tuya_ipc_notify_alarm), (char *)A(tuya_ipc_notify_alarm) + 8);
 
     return res;
 }
@@ -340,26 +348,26 @@ static void install_alarm_hook(void) {
     if (pagesize <= 0) pagesize = 4096;
 
     /* 1. Hook IPC_APP_set_motion_status at 0x0010a0fc */
-    void *page0 = (void *)((uintptr_t)0x0010a0fc & ~(pagesize - 1));
+    void *page0 = (void *)((uintptr_t)A(IPC_APP_set_motion_status) & ~(pagesize - 1));
     if (mprotect(page0, pagesize, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
-        volatile uint32_t *target0 = (volatile uint32_t *)0x0010a0fc;
+        volatile uint32_t *target0 = (volatile uint32_t *)A(IPC_APP_set_motion_status);
         orig_motion_code[0] = target0[0];
         orig_motion_code[1] = target0[1];
         target0[0] = 0xe51ff004;
         target0[1] = (uint32_t)my_IPC_APP_set_motion_status;
-        __builtin___clear_cache((char *)0x0010a0fc, (char *)0x0010a0fc + 8);
+        __builtin___clear_cache((char *)A(IPC_APP_set_motion_status), (char *)A(IPC_APP_set_motion_status) + 8);
         log_hook("IPC_APP_set_motion_status hook installed at 0x0010a0fc");
     }
 
     /* 2. Hook tuya_ipc_notify_alarm at 0x00275308 */
-    void *page1 = (void *)((uintptr_t)0x00275308 & ~(pagesize - 1));
+    void *page1 = (void *)((uintptr_t)A(tuya_ipc_notify_alarm) & ~(pagesize - 1));
     if (mprotect(page1, pagesize, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
-        volatile uint32_t *target1 = (volatile uint32_t *)0x00275308;
+        volatile uint32_t *target1 = (volatile uint32_t *)A(tuya_ipc_notify_alarm);
         orig_notify_code[0] = target1[0];
         orig_notify_code[1] = target1[1];
         target1[0] = 0xe51ff004;
         target1[1] = (uint32_t)my_tuya_ipc_notify_alarm;
-        __builtin___clear_cache((char *)0x00275308, (char *)0x00275308 + 8);
+        __builtin___clear_cache((char *)A(tuya_ipc_notify_alarm), (char *)A(tuya_ipc_notify_alarm) + 8);
         log_hook("tuya_ipc_notify_alarm hook installed at 0x00275308");
     }
 }
@@ -371,8 +379,8 @@ static void install_alarm_hook(void) {
    2026-12-03. Skip the stop: turn both "fail <= 2 -> skip" branches into always-skip. */
 static void install_venc_guard(void) {
     static const struct { uint32_t addr, was, now; } p[2] = {
-        { 0x000cdf2c, 0xda000008, 0xea000008 },   /* ch0: ble cdf54 -> b cdf54 */
-        { 0x000cdf5c, 0xda00000a, 0xea00000a },   /* ch1: ble cdf8c -> b cdf8c */
+        { A(ht_msg_service_th) + 0x17c, 0xda000008, 0xea000008 },   /* ch0: ble cdf54 -> b cdf54 */
+        { A(ht_msg_service_th) + 0x1ac, 0xda00000a, 0xea00000a },   /* ch1: ble cdf8c -> b cdf8c */
     };
     long pagesize = sysconf(_SC_PAGESIZE);
     if (pagesize <= 0) pagesize = 4096;
@@ -391,6 +399,61 @@ static void install_venc_guard(void) {
         __builtin___clear_cache((char *)(uintptr_t)p[i].addr, (char *)(uintptr_t)p[i].addr + 4);
     }
     log_hook("venc guard: encoder self-stop disabled");
+}
+
+/* Vendor bug, fixed in 6.2802.78.158: ht_video_codec_snap_picture opens a JPEG encoder in the
+   kernel for every single snapshot and closes it again. We take one every 1.2 s. The encoder driver
+   hangs now and then (seen after 10 to 52 hours), once caught right after such an opening: the JPEG
+   never got finished and video stopped too. Not proven that the opening itself is at fault. Do what
+   the newer version does: open once, keep it. The close is removed at its call, the open is
+   answered from here. */
+typedef int (*venc_open_ex_fn)(void *param, void *rc, int *handle);
+typedef int (*venc_close_fn)(int handle);
+#define venc_open_ex ((venc_open_ex_fn)A(ak_venc_open_ex))
+#define venc_close   ((venc_close_fn)A(ak_venc_close))
+#define SNAP_SIZE 0x64c                       /* of ht_video_codec_snap_picture in 6.2802.61.133 */
+static int g_jpeg_handle = -1;                /* both only under g_snap_mutex */
+static void *g_jpeg_param;
+
+static int my_venc_open(void *param, int *handle) {
+    uintptr_t from = (uintptr_t)__builtin_return_address(0) - A(ht_video_codec_snap_picture);
+    if (from >= SNAP_SIZE) return venc_open_ex(param, NULL, handle);      /* the video encoders */
+    if (g_jpeg_handle != -1 && param == g_jpeg_param) { *handle = g_jpeg_handle; return 0; }
+    if (g_jpeg_handle != -1) { venc_close(g_jpeg_handle); g_jpeg_handle = -1; }
+    int r = venc_open_ex(param, NULL, handle);
+    if (r == 0) { g_jpeg_handle = *handle; g_jpeg_param = param; log_hook("jpeg encoder opened, stays open"); }
+    return r;
+}
+
+/* after every snapshot: several failures in a row, then start with a fresh encoder */
+static void jpeg_result(int ok) {
+    static int bad;
+    if (ok) { bad = 0; return; }
+    if (++bad < 5 || g_jpeg_handle == -1) return;
+    log_hook("jpeg encoder: 5 snapshots failed, reopening it");
+    venc_close(g_jpeg_handle); g_jpeg_handle = -1; bad = 0;
+}
+
+static int patch_code(uintptr_t addr, const uint32_t *code, int words) {
+    long ps = sysconf(_SC_PAGESIZE); if (ps <= 0) ps = 4096;
+    uintptr_t first = addr & ~(uintptr_t)(ps - 1), last = (addr + words * 4 - 1) & ~(uintptr_t)(ps - 1);
+    if (mprotect((void *)first, last - first + ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return -1;
+    for (int i = 0; i < words; i++) ((volatile uint32_t *)addr)[i] = code[i];
+    __builtin___clear_cache((char *)addr, (char *)addr + words * 4);
+    return 0;
+}
+
+static void install_jpeg_keep(void) {
+    uintptr_t fn = A(ht_video_codec_snap_picture), call = 0, op = A(ak_venc_open);
+    for (uintptr_t a = fn; a < fn + SNAP_SIZE; a += 4) {
+        uint32_t w = *(volatile uint32_t *)a;                  /* bl <ak_venc_close> ? */
+        if ((w >> 24) == 0xeb && a + 8 + (uintptr_t)((int32_t)(w << 8) >> 6) == A(ak_venc_close)) call = a;
+    }
+    if (!call) { log_hook("jpeg encoder: this vendor version keeps it open by itself"); return; }
+    volatile uint32_t *o = (volatile uint32_t *)op;
+    if (o[0] != 0xe1a02001 || o[1] != 0xe3a01000) { log_hook("jpeg encoder: unexpected code, NOT patched"); return; }
+    uint32_t jump[2] = { 0xe51ff004, (uint32_t)my_venc_open }, none = 0xe3a00000;   /* mov r0, #0 */
+    if (patch_code(op, jump, 2) == 0 && patch_code(call, &none, 1) == 0) log_hook("jpeg encoder: will be opened only once");
 }
 
 struct audio_play_task {
@@ -542,6 +605,7 @@ static int do_snapshot(void) {
     }
 
     free(snap_buf);
+    jpeg_result(snap_len > 1000);
     pthread_mutex_unlock(&g_snap_mutex);
     return result;
 }
@@ -643,6 +707,7 @@ static void *snapshot_worker(void *arg) {
                     free(ibuf);
                 }
             }
+            jpeg_result(snap_len > 1000);
             pthread_mutex_unlock(&g_snap_mutex);
         }
 
@@ -942,7 +1007,7 @@ static void *snap_thread(void *arg) {
             send(cfd, "OK\n", 3, MSG_NOSIGNAL);
         } else if (strncmp(cmd, "EFFECT ", 7) == 0) {
             /* DEBUG: drive ht_video_codec_set_effect(8, N) directly, N=0..3 */
-            ((int(*)(int,int))0x000c08cc)(8, atoi(cmd + 7));
+            ((int(*)(int,int))A(ht_video_codec_set_effect))(8, atoi(cmd + 7));
             send(cfd, "OK\n", 3, MSG_NOSIGNAL);
         } else if (strncmp(cmd, "OSD ", 4) == 0) {
             if (IPC_APP_set_watermark_onoff) IPC_APP_set_watermark_onoff(atoi(cmd + 4));
@@ -1235,6 +1300,7 @@ void init_snap_hook(void) {
         install_gpio_hook();
         install_alarm_hook();
         install_venc_guard();
+        install_jpeg_keep();
 
         pthread_t tid1, tid3, tid4, tid5;
         pthread_create(&tid1, NULL, snap_thread, NULL);

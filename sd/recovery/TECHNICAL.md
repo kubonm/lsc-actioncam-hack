@@ -64,7 +64,12 @@ Flow: read header, compare version with env `ht_fw_version` (same = skip), load 
 partition, write it, and after `usr.sqsh4` set `ht_fw_version` and **save the environment**.
 
 Risks: the SPI clock is 80 MHz, there is no read-back, and erase plus bulk write is the combination the reference
-project reports as silently corrupting. That is why Method A is experimental and only for a camera that is already dead.
+project reports as silently corrupting. So compare `md5sum /dev/mtd7` after the camera is back.
+
+**Reported to work** by the OpenLSC project on a 3215672.3 (U-Boot `2019.10.0-V4.0.27`): three times with the vendor
+image, once with their own one, and once on an APP whose first block and second half had been erased on purpose. Read
+back afterwards, the flash was identical each time. Details: `docs/manual/flash-and-restore.md` in openlsc/firmware.
+Not repeated by us yet. `service.sh` (`check_del_recover_file`) deletes the header from the card when the firmware runs.
 
 ## 5. How Method B works without holding the wires
 

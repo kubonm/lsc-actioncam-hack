@@ -954,7 +954,7 @@ static void handle_api_password(int fd, const char *body) {
    quotes. Lines we do not know, comments included, are kept. */
 #define CAM_CONF "/etc/config/cam.conf"
 static const char *const CONF_KEYS[] = { "STATIC_IP", "MDNS_ENABLE", "ONVIF_ENABLE", "TELNET_ENABLE", "MQTT_BROKER",
-    "MQTT_PORT", "MQTT_TOPIC", "MQTT_USER", "MQTT_PASS", "BTN_SHORT", "BTN_LONG", NULL };
+    "MQTT_PORT", "MQTT_TOPIC", "MQTT_USER", "MQTT_PASS", "MQTT_HA", "BTN_SHORT", "BTN_LONG", NULL };
 
 static void sh_unquote(const char *in, char *out, int max) {
     char q = 0; int o = 0;
@@ -994,10 +994,10 @@ static int valid_ip(const char *s) {
 
 static int conf_valid(const char *k, const char *v) {
     for (const char *c = v; *c; c++) if ((unsigned char)*c < 32) return 0;
-    if (strstr(k, "_ENABLE")) return !strcmp(v, "0") || !strcmp(v, "1");
+    if (strstr(k, "_ENABLE") || !strcmp(k, "MQTT_HA")) return !strcmp(v, "0") || !strcmp(v, "1");
     if (!strcmp(k, "STATIC_IP")) return !*v || valid_ip(v);
     if (!strcmp(k, "MQTT_PORT")) return atoi(v) > 0 && atoi(v) < 65536 && strspn(v, "0123456789") == strlen(v);
-    if (!strcmp(k, "MQTT_TOPIC")) return *v && !strpbrk(v, "#+ ") && strlen(v) < 100;
+    if (!strcmp(k, "MQTT_TOPIC")) return *v && !strpbrk(v, "#+ \"\\") && strlen(v) < 100;
     if (!strcmp(k, "BTN_SHORT")) return !strcmp(v, "chime") || !strcmp(v, "snapshot") || !strcmp(v, "none");
     if (!strcmp(k, "BTN_LONG")) return !strcmp(v, "reboot") || !strcmp(v, "chime") || !strcmp(v, "none");
     return strlen(v) < 128;
@@ -1034,7 +1034,7 @@ static void handle_api_get_config(int fd) {
 }
 
 static void handle_api_post_config(int fd, const char *body) {
-    char val[12][256]; int set[12] = {0}, count = 0, services = 0;
+    char val[16][256]; int set[16] = {0}, count = 0, services = 0;
     for (int i = 0; CONF_KEYS[i]; i++) {
         if (!form_field(body, CONF_KEYS[i], val[i], sizeof(val[i]))) continue;
         if (!conf_valid(CONF_KEYS[i], val[i])) {

@@ -13,11 +13,11 @@
 # (used by the manual FLASH_NEW_FW.sh wrapper).
 
 SD="/tmp/sd"
-[ -f "$SD/mtd7_final.bin" ] || SD="/mnt"
+[ -d "$SD/custom" ] || SD="/mnt"
 SCFG="$SD/custom/configs/hack.conf"
 FAC="$SD/_ak39_factory.ini"
 IMG="$SD/mtd7_final.bin"
-MU="$SD/mtd_update"
+MU="$SD/mtd_update"; [ -f "$MU" ] || MU="$SD/kit/usr/local/mtd_update"
 
 mkdir -p "$SD/logs" 2>/dev/null
 LOG="$SD/logs/autoflash.$(date +%Y%m%d_%H%M%S).log"
@@ -36,8 +36,13 @@ if [ "$FORCE" != "1" ]; then
 fi
 touch /tmp/.autoflash_ran
 
-# --- backup of the whole flash, once per card: the only way back to the original firmware ---
-BK="$SD/backup"
+# A card forgotten in the camera would install the same again after every restart.
+if [ "$FORCE" != "1" ] && [ -f /usr/local/fw_version ]; then
+  log "our firmware $(cat /usr/local/fw_version) is already running -> nothing to do, remove the card (updates: WebUI)"; exit 0
+fi
+
+# --- backup of the whole flash, once per camera: the only way back to the original firmware ---
+MAC=$(sed 's/://g' /sys/class/net/wlan0/address 2>/dev/null); BK="$SD/backup/${MAC:-camera}"
 if [ ! -f "$BK/done" ]; then
   mkdir -p "$BK"; rm -f "$BK"/mtd*.bin
   log "saving a backup of the flash to $BK"
@@ -49,7 +54,7 @@ if [ ! -f "$BK/done" ]; then
   touch "$BK/done"; sync
 fi
 
-[ -f "$IMG" ] || { log "no $IMG on the card -> backup only"; exit 1; }
+[ -f "$IMG" ] || [ -d "$SD/kit" ] || { log "no firmware on the card -> backup only"; exit 1; }
 [ -f "$MU" ]  || { log "ERROR: missing $MU"; exit 1; }
 
 # --- is it the right camera? The image replaces drivers and the sensor setup, on other hardware
@@ -63,6 +68,14 @@ check_model() {
   [ "$K" = "$WANT_KERNEL" ] || { log "ERROR: unknown kernel $K"; return 1; }
 }
 check_model || { log "NOT SUPPORTED -> nothing written, see README.md"; exit 1; }
+
+# --- no ready-made image on the card: build it here from the backup of this camera ---
+if [ ! -f "$IMG" ]; then
+  IMG="$SD/mtd7_built.bin"
+  cmp -s "$BK/mtd7.bin" /dev/mtd7 || { log "ERROR: $BK/mtd7.bin is not what is in the flash -> nothing written"; exit 1; }
+  sh "$SD/custom/scripts/build_on_camera.sh" "$SD" "$BK/mtd7.bin" "$IMG" ||
+    { log "BUILD FAILED -> nothing written"; exit 1; }
+fi
 
 # --- WiFi from factory ini (single source of truth) ---
 ini_get(){ awk -F= -v k="$1" '$1==k{v=substr($0,length($1)+2); sub(/\r$/,"",v); print v; exit}' "$FAC" 2>/dev/null; }

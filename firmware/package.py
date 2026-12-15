@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Make the files for a GitHub release:
 
-    python firmware/package.py <mtd7 image> <mtd_update> <commit hash>
+    python firmware/package.py <mtd7 image> <kit folder> <commit hash>
 
-Writes out/release-<hash>/: the image for the WebUI update, the SD card for a new camera, the
-recovery kit (both with the firmware inside) and SHA256SUMS.txt. Only files tracked by git and
+(build/release.sh makes both.) Writes out/release-<hash>/: the image for the WebUI update, the
+SD card for a new camera (our part only, the camera adds its own original firmware), the card
+and the UART kit for a dead camera and SHA256SUMS.txt. Only files tracked by git and
 the files named here get into the archives, so local logs, backups and settings cannot leak.
 """
 import hashlib, json, os, re, shutil, subprocess, sys, zipfile
@@ -45,14 +46,25 @@ def make_zip(path, files):
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
-    image, flasher, ver = sys.argv[1:]
+    image, kitdir, ver = sys.argv[1:]
     if not re.fullmatch(r"[0-9a-f]{7}", ver):
         sys.exit("ERROR: the version must be the 7-character commit hash")
     img = P.read_image(image)
-    with open(flasher, "rb") as f:
-        mu = f.read()
-    if mu[:4] != b"\x7fELF" or b"NOT STARTED" not in mu:
-        sys.exit("ERROR: this is not the current mtd_update")
+    ours = {}
+    for d, _, files in os.walk(kitdir):
+        for n in files:
+            p = os.path.join(d, n)
+            with open(p, "rb") as f:
+                ours["kit/" + os.path.relpath(p, kitdir).replace(os.sep, "/")] = f.read()
+    if ours.get("kit/usr/local/fw_version", b"").decode().strip() != ver:
+        sys.exit("ERROR: the kit is for another version")
+    if P.kit_info(img, ver)["md5"] not in ours["kit/expected.txt"].decode():
+        sys.exit("ERROR: the image is not one of those in kit/expected.txt")
+    for need in ("kit/tools/mksquashfs", "kit/tools/unsquashfs", "kit/uapply", "kit/assemble.sh", "kit/pack.sh", "kit/usr/local/mtd_update"):
+        if need not in ours:
+            sys.exit(f"ERROR: {need} is missing")
+    if any(b"anyka_ipc" in os.path.basename(n).encode() and not n.startswith("kit/patches/") for n in ours):
+        sys.exit("ERROR: vendor software in the kit")
 
     out = os.path.join(ROOT, "out", f"release-{ver}")
     shutil.rmtree(out, ignore_errors=True)
@@ -61,7 +73,7 @@ def main():
         f.write(img)
 
     card = tracked("sd/new", ver)
-    card.update({"mtd7_final.bin": img, "mtd_update": mu})
+    card.update(ours)
     make_zip(os.path.join(out, f"new-camera-sd-card_{ver}.zip"), card)
 
     kit = tracked("sd/recovery", ver)
@@ -69,6 +81,12 @@ def main():
     kit["sd-only/" + P.CONF] = P.make_conf(ver)
     kit["kit.json"] = (json.dumps(P.kit_info(img, ver), indent=2) + "\n").encode()
     make_zip(os.path.join(out, f"recovery-kit_{ver}.zip"), {f"lsc-recovery/{k}": v for k, v in kit.items()})
+
+    md5 = P.kit_info(img, ver)["md5"]
+    dead = {P.IMAGE: img, P.CONF: P.make_conf(ver), "second-try/" + P.CONF: P.make_conf(ver + "-b"),
+            "MD5.txt": f"{md5}  /dev/mtd7 after a successful recovery, version {ver}\r\n".encode(),
+            "README.md": kit["README.md"]}
+    make_zip(os.path.join(out, f"dead-camera-sd-card_{ver}.zip"), {k: v for k, v in dead.items()})
 
     sums = ""
     for n in sorted(os.listdir(out)):

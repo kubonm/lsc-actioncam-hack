@@ -19,7 +19,7 @@ Read this before helping with a dead LSC camera or releasing new firmware. Detai
 1. Is the WebUI on port 81 reachable? Then it is not a case for this kit.
 2. Compare `kit.json` with the newest release. If it is older, rebuild the kit first (below).
 3. Ask for the SD card in the PC and its drive letter. Run `prepare_sd.py X:`, with `--sd-only` for Method A.
-   Say clearly that Method A is experimental. `--wifi` asks for the password, so let the user run that variant.
+   Method A first: proven by the OpenLSC project on a 3215672.3, not yet repeated with our firmware (`TECHNICAL.md`, section 4). `--wifi` asks for the password, so let the user run that variant.
 4. For Method B the **user runs `RECOVER.bat` personally**: they hold the wires and need the live output and sounds.
    Do not run it hidden in the background.
 5. Afterwards read the newest file in `logs/`. Proof of success is `RC-VERIFIED`, or a `--check` result with APP `OK`.

@@ -252,8 +252,8 @@ footer svg{width:16px;height:16px;fill:currentColor}
         <div class="row"><div><b>Brightness</b></div><div class="inline"><input type="range" min="0" max="100" data-set="brightness" aria-label="Brightness"><output></output></div></div>
         <div class="row"><div><b>Contrast</b></div><div class="inline"><input type="range" min="0" max="100" data-set="contrast" aria-label="Contrast"><output></output></div></div>
         <div class="row"><div><b>Sharpness</b></div><div class="inline"><input type="range" min="0" max="100" data-set="sharpness" aria-label="Sharpness"><output></output></div></div>
-        <div class="row"><div><b>Upside down</b></div><label class="sw"><input type="checkbox" data-set="flip" aria-label="Upside down"><i></i></label></div>
-        <div class="row"><div><b>Mirrored</b></div><label class="sw"><input type="checkbox" data-set="mirror" aria-label="Mirrored"><i></i></label></div>
+        <div class="row"><div><b>Flip top to bottom</b><small>With the next one for a camera that hangs upside down</small></div><label class="sw"><input type="checkbox" data-set="flip" aria-label="Flip top to bottom"><i></i></label></div>
+        <div class="row"><div><b>Mirror left to right</b></div><label class="sw"><input type="checkbox" data-set="mirror" aria-label="Mirror left to right"><i></i></label></div>
         <div class="row"><div><b>Wide dynamic range</b><small>For scenes with bright and dark areas</small></div><label class="sw"><input type="checkbox" data-set="wdr" aria-label="Wide dynamic range"><i></i></label></div>
         <div class="row"><div><b>Date and time in the picture</b></div><label class="sw"><input type="checkbox" data-set="osd_time" aria-label="Date and time in the picture"><i></i></label></div>
         <div class="row"><div><b>Flicker of lamps</b><small>50 Hz in Europe. Applies after a restart</small></div><select data-set="frequency" aria-label="Flicker of lamps"><option value="0">Off</option><option value="1">50 Hz</option><option value="2">60 Hz</option></select></div>
@@ -306,6 +306,7 @@ footer svg{width:16px;height:16px;fill:currentColor}
           <div class="two" style="grid-template-columns:1fr 92px"><label>Server<input type="text" id="mHost" placeholder="192.168.1.10" autocapitalize="off" spellcheck="false"></label><label>Port<input type="number" id="mPort" min="1" max="65535"></label></div>
           <label>Topic<input type="text" id="mTopic" autocapitalize="off" spellcheck="false" pattern="[^#+ ]+" title="No spaces, # or +"></label>
           <div class="two"><label>User<input type="text" id="mUser" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Password<input type="password" id="mPass" autocomplete="new-password"></label></div>
+          <div class="row" style="border:0;padding:0"><div><b style="color:var(--txt);font-size:15px">Add to Home Assistant by itself</b><small>Motion, recording, night vision, light, chime and restart</small></div><label class="sw"><input type="checkbox" id="mHa" aria-label="Add to Home Assistant by itself"><i></i></label></div>
           <div class="inline"><button class="btn pri">Save</button><span class="state" id="mState"></span></div>
           <div class="note" style="padding:0" id="mHint"></div>
         </form>
@@ -594,7 +595,7 @@ onSubmit('wifiForm',async()=>{
 async function loadConfig(){
   try{const c=await api('/api/config');
     all('[data-conf]').forEach(e=>{const k=e.dataset.conf,v=c[k];if(e.type==='checkbox')e.checked=k==='ONVIF_ENABLE'?v==='1':v!=='0';else e.value=v||(k==='BTN_LONG'?'reboot':'chime');});
-    $('mHost').value=c.MQTT_BROKER;$('mPort').value=c.MQTT_PORT||1883;$('mTopic').value=c.MQTT_TOPIC||'lsccam';$('mUser').value=c.MQTT_USER;$('mPass').value='';$('mPass').placeholder=c.MQTT_PASS_SET?'saved, unchanged':'';
+    $('mHost').value=c.MQTT_BROKER;$('mPort').value=c.MQTT_PORT||1883;$('mHa').checked=c.MQTT_HA!=='0';$('mTopic').value=!c.MQTT_BROKER&&(!c.MQTT_TOPIC||c.MQTT_TOPIC==='lsccam')&&st?st.hostname.toLowerCase():c.MQTT_TOPIC||'lsccam';$('mUser').value=c.MQTT_USER;$('mPass').value='';$('mPass').placeholder=c.MQTT_PASS_SET?'saved, unchanged':'';
     const m=$('mState');m.textContent=c.MQTT_BROKER?(c.mqtt_running?'Running':'Not running'):'Off';m.className='state '+(c.MQTT_BROKER?(c.mqtt_running?'ok':'bad'):'');
     hint();$('mdnsName').textContent=(st&&st.hostname?st.hostname.toLowerCase()+'.local, ':'')+'mDNS';
   }catch(e){fail(e);}
@@ -602,7 +603,7 @@ async function loadConfig(){
 const hint=()=>$('mHint').textContent='Motion: '+($('mTopic').value||'lsccam')+'/motion (ON, OFF). State: '+($('mTopic').value||'lsccam')+'/status. Leave the server empty to switch MQTT off.';
 $('mTopic').oninput=hint;
 all('[data-conf]').forEach(e=>e.onchange=async()=>{try{await save('/api/config',{[e.dataset.conf]:val(e)});toast('Saved');}catch(x){fail(x);loadConfig();}});
-onSubmit('mqttForm',async()=>{const d={MQTT_BROKER:$('mHost').value.trim(),MQTT_PORT:$('mPort').value||1883,MQTT_TOPIC:$('mTopic').value.trim()||'lsccam',MQTT_USER:$('mUser').value.trim()};if($('mPass').value||!d.MQTT_USER)d.MQTT_PASS=$('mPass').value;await save('/api/config',d);toast('Saved');await sleep(2500);await loadConfig();});
+onSubmit('mqttForm',async()=>{const d={MQTT_BROKER:$('mHost').value.trim(),MQTT_PORT:$('mPort').value||1883,MQTT_TOPIC:$('mTopic').value.trim()||'lsccam',MQTT_USER:$('mUser').value.trim(),MQTT_HA:+$('mHa').checked};if($('mPass').value||!d.MQTT_USER)d.MQTT_PASS=$('mPass').value;await save('/api/config',d);toast('Saved');await sleep(2500);await loadConfig();});
 
 /* ---------- system ---------- */
 async function waitBack(title,text){

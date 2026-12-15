@@ -4,7 +4,7 @@ Replacement application firmware for the LSC 1080p indoor camera (Anyka AK3918AV
 Tuya / LSC Smart Connect app). The camera works only in your own network. The SD card is needed once, for the
 installation.
 
-> **Use at your own risk.** A failed write leaves the camera dead until you recover it over UART
+> **Use at your own risk.** A failed write leaves the camera dead until you recover it
 > (`sd/recovery/`). Keep a full backup of your own flash before you start.
 
 ![WebUI with the picture and its settings](docs/webui-light.png)
@@ -24,13 +24,18 @@ installation.
 - **RTSP** `rtsp://CAMERA_IP:554/main_ch`, 1080p H.264, 15 fps by day and 10 fps at night
 - **Motion detection** with recording to the SD card, oldest clips are deleted when the card is full
 - **Two-way audio** from the WebUI, automatic IR night mode
-- **ONVIF** (discovery, stream and snapshot address), **MQTT** motion and status messages, **mDNS** `<hostname>.local`
+- **ONVIF** (discovery, stream and snapshot address), **mDNS** `<hostname>.local`
+- **Home Assistant** over MQTT: the camera adds itself with motion, recording, night vision, light, chime and restart
 - **Self-healing:** restarts the stream when the vendor encoder stops, restores WiFi, sets the clock over NTP
 - The Tuya cloud hosts are blocked in `/etc/hosts`
 
 ## Supported cameras
 
-Bundle `HT_IPC280KS2_GNA_TUYA_AK3918AV130L` with Linux 4.4.302 of 14 November 2025, vendor version 6.2802.61.133.
+LSC Smart Connect indoor camera 1080p from Action, article **3215672.2** or **3215672.3** (on the box). The plain
+`3215672` without a suffix is a different camera.
+
+Inside: bundle `HT_IPC280KS2_GNA_TUYA_AK3918AV130L`, Linux 4.4.302 of 14 November 2025, vendor version 6.2802.61.133
+or 6.2802.78.158.
 The SD card checks the bundle, the kernel and the flash layout and writes nothing to a different camera. The WebUI
 refuses an image made for another model (images up to `f77d9d1` carry no label, it asks). **The recovery kit trusts
 you:** never put this firmware on another model, it would not start any more.
@@ -41,12 +46,13 @@ Ready-made files are on the [Releases](https://github.com/kubonm/lsc-actioncam-h
 
 | File | For |
 |---|---|
-| `new-camera-sd-card_<version>.zip` | a camera with the original firmware: unpack to an SD card, fill in your WiFi, done |
+| `new-camera-sd-card_<version>.zip` | a camera with the original firmware: unpack to an SD card, fill in your WiFi, done. Contains no vendor software, the camera builds the firmware from its own |
 | `mtd7_<version>.bin` | a camera that already runs this firmware: update in the WebUI |
-| `recovery-kit_<version>.zip` | a dead camera: recovery over UART |
+| `dead-camera-sd-card_<version>.zip` | a dead camera: copy to an SD card, no opening, no wires |
+| `recovery-kit_<version>.zip` | a dead camera that the card did not help: recovery over UART |
 | `SHA256SUMS.txt` | checksums |
 
-The firmware image contains software of the camera manufacturer. It is meant only for owners of this camera.
+The images contain software of the camera manufacturer. It is meant only for owners of this camera.
 
 ## Security: read this first
 
@@ -66,21 +72,21 @@ You do not need the ready-made files. The sources contain no vendor software, th
 your own camera.
 
 1. Get the original `mtd7`, exactly 5242880 bytes: prepare the card from `sd/new/` **without** `mtd7_final.bin` and
-   start the camera. It saves its whole flash to `backup/` on the card and changes no firmware. You need `backup/mtd7.bin`;
+   start the camera. It saves its whole flash to `backup/<MAC>/` on the card and changes no firmware. You need `mtd7.bin`;
    keep the rest safe, it is the way back to the original firmware.
-2. On Linux with `squashfs-tools`, `patch` and an `arm-linux-musleabi` cross compiler:
+2. On Linux with `squashfs-tools`, a C compiler and an `arm-linux-musleabi` cross compiler:
 
    ```sh
-   CROSS=/opt/arm-linux-musleabi-cross/bin/arm-linux-musleabi- build/build.sh backup/mtd7.bin
+   CROSS=/opt/arm-linux-musleabi-cross/bin/arm-linux-musleabi- build/build.sh mtd7.bin
    ```
 
-   The result is `out/mtd7_<commit>.bin` and the flashing tool `out/mtd_update`. The script accepts only vendor
-   version 6.2802.61.133: `src/snap_hook.c` calls functions inside the vendor program `anyka_ipc` by absolute address,
-   so it must be exactly the same build. Other versions need their own addresses.
-3. Optional: `python firmware/package.py out/mtd7_<commit>.bin out/mtd_update <commit>` makes the same files as on the
-   Releases page.
+   The result is `out/mtd7_<commit>.bin` and the flashing tool `out/mtd_update`. The script accepts the
+   vendor versions 6.2802.61.133 and 6.2802.78.158. `src/snap_hook.c` calls functions inside the vendor program
+   `anyka_ipc`; their addresses are looked up by name, but with another version somebody has to check that they still
+   do the same.
+3. Optional: `build/release.sh` and `python firmware/package.py` make the same files as on the Releases page.
 
-`backup/mtd6.bin` contains your WiFi password. Never publish it.
+`mtd6.bin` contains your WiFi password. Never publish it.
 
 ## Install
 
@@ -97,16 +103,16 @@ Only the application partition `mtd7` is ever written. Bootloader, kernel and ro
 |---|---|
 | `src/` | our programs: `camweb` (web server), `snap_hook` (loaded into `anyka_ipc`), `mtd_update` (flashing), `mqttpub`, `onvifd`, `mdnsd`, button and helper tools |
 | `rootfs/` | scripts, WebUI and sounds that are added to the image |
-| `build/` | build script and small patches for the vendor scripts |
+| `build/` | `build.sh`; `kit.sh` compiles our part, `assemble.sh` puts it into an original firmware; small patches for the vendor scripts |
 | `sd/new/` | SD card for the first installation |
-| `sd/recovery/` | recovery of a dead camera over UART |
+| `sd/recovery/` | recovery of a dead camera, by SD card or over UART |
 | `firmware/` | `package.py`: files for a release, `publish.py`: local archive of released images |
 
 A firmware version is the short hash of the commit it was built from.
 
 ## Known limits
 
-- The vendor encoder stops about every two days. The camera notices it within a minute and restarts itself.
+- The vendor encoder stops now and then, after 10 to 52 hours in our cameras. The camera notices it within a minute and restarts itself.
 - RTSP offers one stream only, there is no low-resolution one.
 - The first installation with the current flashing tool has not been repeated on a factory-new camera yet.
 
@@ -114,7 +120,8 @@ A firmware version is the short hash of the commit it was built from.
 
 Based on [tasarren/lsc-tuya-toolkit](https://github.com/tasarren/lsc-tuya-toolkit) (the SD card kit comes
 from there) and through it on [guino/LSCOutdoor1080P](https://github.com/guino/LSCOutdoor1080P).
-Recovery notes also use [berobloom/LSC-1080p-Anyka-Decloud](https://github.com/berobloom/LSC-1080p-Anyka-Decloud).
+Recovery notes also use [berobloom/LSC-1080p-Anyka-Decloud](https://github.com/berobloom/LSC-1080p-Anyka-Decloud)
+and [openlsc/firmware](https://github.com/openlsc/firmware).
 
 Not affiliated with LSC, Action, Tuya or Anyka.
 

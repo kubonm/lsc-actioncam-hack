@@ -1,0 +1,17 @@
+--- a/sbin/ethernet.sh
++++ b/sbin/ethernet.sh
+@@ -157,10 +157,8 @@
+                 echo "wifi run ap mode." 
+             else
+-                if test ! -f "/tmp/${FACTORY_MODE_FILE}" ;then
+-                    if [ -f $WPA_CONF_FILE ]; then
+-                        wpa_supplicant -Dnl80211 -i wlan0 -c $WPA_CONF_FILE -B
+-                        get_ip_from_ap
+-                        touch /tmp/connect_type_wifi
+-                    fi
++                if [ -f $WPA_CONF_FILE ]; then
++                    wpa_supplicant -Dnl80211 -i wlan0 -c $WPA_CONF_FILE -B
++                    get_ip_from_ap
++                    touch /tmp/connect_type_wifi
+                 fi
+             fi

@@ -3,12 +3,17 @@
 Podrobne (anglicky): README.md. Verzia firmveru v tomto baliku: pozri kit.json.
 Ak este ide web kamery na porte 81, tento balik netreba.
 
---- SPOSOB A: IBA SD KARTA (bez rozoberania) - EXPERIMENTALNE, ESTE NESKUSANE ---
-Pouzi len na kameru, ktora je uz mrtva.
-1. FAT32 kartu vloz do PC a spusti:   python prepare_sd.py D: --sd-only
-2. Kartu vloz do VYPNUTEJ kamery, zapni a cakaj 10 minut. Nevypinaj.
-3. Ak ozila: vypni, VYBER KARTU, zmaz z nej ht_recover_fw.conf, zapni.
-4. Ak nie: sposob B. (Na druhy pokus treba kartu pripravit znova.)
+--- SPOSOB A: IBA SD KARTA (bez rozoberania) - SKUS NAJPRV TOTO ---
+Projekt OpenLSC takto ozivil kameru 3215672.3, ktoru schvalne pokazil. S nasim
+firmverom to este nikto nezopakoval.
+1. Na FAT32 kartu nakopiruj obsah dead-camera-sd-card_<verzia>.zip
+   (alebo:   python prepare_sd.py D: --sd-only )
+2. Kartu vloz do VYPNUTEJ kamery a zapni. 5 minut NEVYPINAJ (zapis trva asi minutu).
+3. Kamera je zase na sieti: vypni, VYBER KARTU, zapni.
+4. Kontrola: web, System, prikaz  md5sum /dev/mtd7  = hodnota v MD5.txt na karte.
+5. Nic sa nestalo: vypni a zapni este raz s kartou. Potom prekopiruj
+   second-try/ht_recover_fw.conf do korena karty a skus znova. Ak nie: sposob B.
+POZOR: karta prepise KAZDU takuto kameru, do ktorej ju vlozis, hned a bez otazky.
 
 --- SPOSOB B: UART (drotiky drzis asi 15 sekund) ---
 Zapojenie, adapter na 3.3 V:
@@ -36,5 +41,5 @@ Ak bude kamera v inej sieti ako PC:  python recover.py --net 192.168.1.0/24
 - Kontrola bez zapisu kedykolvek:  python recover.py --check
 
 --- CO NEFUNGUJE ---
-Karta s update.tar alebo DO_RECOVER mrtvu kameru NEOZIVI. Ovladace SD karty
+Stara karta s update.tar alebo DO_RECOVER mrtvu kameru NEOZIVI (sposob A ano). Ovladace SD karty
 su v tej istej oblasti flash, ktora je pokazena. Stare navody sa mylili.

@@ -2,7 +2,7 @@
 """Prepare and verify the recovery SD card.
 
     python prepare_sd.py D:                     card for recover.py (UART method)
-    python prepare_sd.py D: --sd-only           card that U-Boot flashes by itself (EXPERIMENTAL)
+    python prepare_sd.py D: --sd-only           card that the bootloader writes by itself, no UART
     python prepare_sd.py D: --wifi MySSID       also write cam.conf (asks for the password)
     python prepare_sd.py --build IMG --version b301368     put a new mtd7 image into this kit
 
@@ -99,7 +99,7 @@ def cam_conf(ssid, password):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("drive", nargs="?", help="SD card drive, e.g. D:")
-    ap.add_argument("--sd-only", action="store_true", help="EXPERIMENTAL: U-Boot flashes at power-on, no UART")
+    ap.add_argument("--sd-only", action="store_true", help="the bootloader writes the firmware at power-on, no UART")
     ap.add_argument("--wifi", metavar="SSID", help="write cam.conf for a camera without saved WiFi")
     ap.add_argument("--build", metavar="IMG")
     ap.add_argument("--version")
