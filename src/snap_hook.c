@@ -463,8 +463,28 @@ static void install_jpeg_keep(void) {
    LD_PRELOAD also loads this into processes started after anyka_ipc: there g_is_ipc stays 0 and
    recv() only passes the call on. */
 #include <sys/syscall.h>
+#include <netinet/in.h>
 typedef int (*request_idr_fn)(int chn);
 static volatile int g_is_ipc;
+
+/* The decloud camera serves RTSP only because anyka runs the vendor factory test (the file
+   /tmp/_ak39_factory.ini, baked). That same mode also opens an UNAUTHENTICATED command server on
+   port 8090 that can play audio, drive the LEDs and even run commands and flash update.tar. We
+   need the factory RTSP but not that server, and they share the mode, so instead of turning the
+   mode off we bind port 8090 to localhost: the RTSP socket (another port) is untouched, the
+   command server still works for a local tool but is unreachable from the network. bind() goes
+   through the PLT, so this preloaded wrapper sees it. */
+int bind(int fd, const struct sockaddr *addr, socklen_t len) {
+    if (g_is_ipc && addr && len >= (socklen_t)sizeof(struct sockaddr_in) && addr->sa_family == AF_INET
+        && ((const struct sockaddr_in *)addr)->sin_port == htons(8090)) {
+        struct sockaddr_in local = *(const struct sockaddr_in *)addr;
+        local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        static int logged;
+        if (!logged) { logged = 1; log_hook("factory test server (port 8090): bound to localhost only"); }
+        return syscall(SYS_bind, fd, &local, sizeof(local));
+    }
+    return syscall(SYS_bind, fd, addr, len);
+}
 
 ssize_t recv(int fd, void *buf, size_t len, int flags) {
     ssize_t n = syscall(SYS_recvfrom, fd, buf, len, flags, NULL, NULL);
