@@ -32,3 +32,4 @@ __pycache__/
 *.pyc
 /sd/new/backup/
 /sd/new/custom/state/
+build/cache/

@@ -34,7 +34,7 @@ cp -r "$K/usr/." "$T/" || die "copy"
 chmod 755 "$T/local/www" || die "modes"
 ( cd "$K/usr" && find . -type f ) | while read -r f; do
 	case $f in
-		./bin/*|*.sh|./local/buttond|./local/mdnsd|./local/onvifd|./local/mqttpub|./local/sendsock|./local/snap_send|./local/mtd_update) m=755;;
+		./bin/*|*.sh|./local/buttond|./local/mdnsd|./local/onvifd|./local/mqttpub|./local/sendsock|./local/snap_send|./local/mtd_update|./local/wget) m=755;;
 		*) m=644;;
 	esac
 	chmod $m "$T/$f"

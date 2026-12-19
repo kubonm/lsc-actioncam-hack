@@ -37,6 +37,29 @@ for h in "$ROOT"/build/addresses/*.h; do
 done
 rm -rf "$K/inc"
 
+# wget with HTTPS for the one-click update in the WebUI: BusyBox, unmodified, only this applet.
+# The camera's own BusyBox 1.30 is too old for GitHub's TLS. KCONFIG_NOTIMESTAMP keeps it byte-identical.
+BB=busybox-1.36.1; BB_SHA=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
+BUSYBOX=${BUSYBOX:-$ROOT/build/cache/$BB.tar.bz2}
+if [ ! -f "$BUSYBOX" ]; then
+	mkdir -p "$(dirname "$BUSYBOX")"
+	curl -fsSL -o "$BUSYBOX" "https://busybox.net/downloads/$BB.tar.bz2" || die "cannot download $BB.tar.bz2, put it at $BUSYBOX or set BUSYBOX"
+fi
+echo "$BB_SHA  $BUSYBOX" | sha256sum -c --quiet - || die "$BUSYBOX has the wrong checksum"
+B=$(mktemp -d); tar -xjf "$BUSYBOX" -C "$B"
+(
+	export KCONFIG_NOTIMESTAMP=1   # for every step: the date otherwise lands in the version string
+	cd "$B/$BB"; make allnoconfig >/dev/null
+	for o in STATIC LFS LONG_OPTS WGET FEATURE_WGET_LONG_OPTIONS FEATURE_WGET_TIMEOUT FEATURE_WGET_HTTPS TLS; do
+		sed -i "s/^# CONFIG_$o is not set/CONFIG_$o=y/" .config
+	done
+	sed -i "s|^CONFIG_CROSS_COMPILER_PREFIX=.*|CONFIG_CROSS_COMPILER_PREFIX=\"$CROSS\"|" .config
+	{ yes "" || true; } | make oldconfig >/dev/null
+	grep -q '^CONFIG_FEATURE_WGET_HTTPS=y' .config
+	make -j"$(nproc)" busybox >/dev/null 2>&1
+) || die "building wget from $BB failed"
+install -m 755 "$B/$BB/busybox" "$K/usr/local/wget"; rm -rf "$B"
+
 cp "$ROOT"/rootfs/local/* "$K/usr/local/"; chmod 755 "$K"/usr/local/*.sh
 cp "$ROOT/rootfs/www/index.html" "$K/usr/local/www/"
 cp "$ROOT"/rootfs/share/*.mp3 "$K/usr/share/"

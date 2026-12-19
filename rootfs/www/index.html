@@ -317,8 +317,12 @@ footer svg{width:16px;height:16px;fill:currentColor}
 
       <div class="pane" id="p-system" role="tabpanel" hidden>
         <h2>Firmware</h2>
-        <div class="row"><div><b id="sVer">…</b><small>New versions are on <a href="https://github.com/kubonm/lsc-actioncam-hack/releases" target="_blank" rel="noopener">GitHub</a></small></div><button class="btn" id="bFw">Update from file</button><input type="file" id="fwFile" accept=".bin" hidden></div>
+        <div class="row"><div><b id="sVer">…</b><small id="sFwNew">New versions are on <a href="https://github.com/kubonm/lsc-actioncam-hack/releases" target="_blank" rel="noopener">GitHub</a></small></div><button class="btn" id="bFw">Update from file</button><input type="file" id="fwFile" accept=".bin" hidden></div>
+        <div class="row" id="fwGhRow" hidden><div><b id="fwGhT">&nbsp;</b><small>The camera downloads it from GitHub and writes it only if its checksum matches the release</small></div><button class="btn pri" id="bFwGh">Update</button></div>
         <div id="fwBox" class="form" role="status" hidden><progress id="fwBar" max="100"></progress><span class="note" style="padding:0" id="fwTxt"></span></div>
+        <h2>Settings</h2>
+        <div class="row"><div><b>Save to a file</b><small>Picture, motion, night vision, button, services and MQTT. Not the name, WiFi, address or passwords.</small></div><button class="btn" id="bBackup">Save</button></div>
+        <div class="row"><div><b>Load from a file</b><small>Also from another camera. This camera keeps its name, WiFi, address and passwords.</small></div><button class="btn" id="bRestore">Load</button><input type="file" id="setFile" accept=".json,application/json" hidden></div>
         <h2>Password</h2>
         <form class="form" id="passForm">
           <label>New password<span class="inline" style="flex-wrap:nowrap"><input type="password" id="pass" minlength="6" maxlength="63" autocomplete="new-password" required><button class="btn">Change</button></span></label>
@@ -481,7 +485,7 @@ async function status(){
   $('sSd').textContent=ok?gb(sd.used_mb)+' used, '+gb(sd.free_mb)+' free':ro?'Read-only after a card error: nothing is recorded. Restart the camera, or erase the card':sd.detected?'Not readable':'No card in the camera';$('bFormat').disabled=!sd.detected;
   $('fRam').textContent=s.ram.usage_pct+' % used';$('fLoad').textContent='load '+s.load.toFixed(1);
   $('fView').textContent=s.services.rtsp_clients;
-  $('fUp').textContent=ago(s.uptime_sec);$('fVer').textContent='firmware '+s.fw_version;$('sVer').textContent='Version '+s.fw_version;
+  $('fUp').textContent=ago(s.uptime_sec);$('fVer').textContent='firmware '+s.fw_version+(fwNew&&fwNew!==s.fw_version?', '+fwNew+' is out':'');$('sVer').textContent='Version '+s.fw_version;checkFw(s.fw_version);
   $('rtsp').textContent='rtsp://'+(s.wifi.ip||location.hostname)+':554/main_ch';
   $('ipNow').textContent='Now '+(s.wifi.ip||'none');
   $('tMotion').hidden=!s.motion.detected;
@@ -642,6 +646,76 @@ function upload(f,force){
   x.onerror=()=>{end('The connection was lost. The update may still be running, do not cut the power.');toast('Connection lost',true);};
   x.open('POST','/api/firmware'+(force?'?force=1':''));x.setRequestHeader('Content-Type','application/octet-stream');x.send(f);
 }
+
+/* Newest release: asked by this browser (the camera may have no internet), at most every 6 hours.
+   Versions are commit hashes, so "different from the newest release" is all that can be said. */
+let fwNew='',fwAsked=false;
+async function checkFw(cur){
+  if(fwAsked)return;fwAsked=true;
+  let r=null;try{r=JSON.parse(localStorage.getItem('fwRelease')||'null');}catch(e){}
+  if(!r||!r.sha||!(Date.now()-r.t<6*3600e3)){
+    try{const c=new AbortController();setTimeout(()=>c.abort(),8000);
+      const j=await(await fetch('https://api.github.com/repos/kubonm/lsc-actioncam-hack/releases/latest',{cache:'no-store',signal:c.signal})).json();
+      if(j&&/^fw-[0-9a-f]{7}$/.test(j.tag_name||'')){const v=j.tag_name.slice(3),a=(j.assets||[]).find(x=>x.name==='mtd7_'+v+'.bin'),m=/^sha256:([0-9a-f]{64})$/.exec(a&&a.digest||'');
+        r={t:Date.now(),v,url:j.html_url,sha:m?m[1]:''};try{localStorage.setItem('fwRelease',JSON.stringify(r));}catch(e){}}
+    }catch(e){}
+  }
+  if(!r||!r.v)return;
+  const el=$('sFwNew');
+  if(r.v===cur){el.textContent='This is the newest release';return;}
+  fwNew=r.v;el.textContent='Newest release: ';
+  const a=document.createElement('a');a.href=/^https:\/\/github\.com\//.test(r.url||'')?r.url:'https://github.com/kubonm/lsc-actioncam-hack/releases';a.target='_blank';a.rel='noopener';a.textContent=r.v;
+  if(r.sha){el.append(a);$('fwGhT').textContent='Version '+r.v+' is out';$('fwGhRow').hidden=false;$('bFwGh').onclick=()=>ghUpdate(r.v,r.sha);}
+  else el.append(a,', download mtd7_'+r.v+'.bin and update from that file');
+  $('fVer').textContent='firmware '+cur+', '+r.v+' is out';
+}
+/* the camera downloads the image itself and writes it only if it matches the checksum GitHub gave this browser */
+async function ghUpdate(v,sha){
+  if(uploading||!await ask('Update to '+v+'?','The camera downloads mtd7_'+v+'.bin from GitHub, checks it and writes it. It takes about two minutes. Do not cut the power of the camera and leave this page open.','Update'))return;
+  const txt=$('fwTxt'),bar=$('fwBar');$('fwBox').hidden=false;bar.removeAttribute('value');txt.textContent='Downloading from GitHub, then writing and checking. Do not cut the power.';
+  $('bFw').disabled=$('bFwGh').disabled=uploading=true;if(live)setLive(false);
+  try{await api('/api/firmware/github',{version:v,sha256:sha},300000);uploading=false;txt.textContent='Written and checked. Restarting…';
+    waitBack('Update done','The firmware is written and checked. The page reloads when the camera is back.');}
+  catch(e){uploading=false;$('bFw').disabled=$('bFwGh').disabled=false;bar.value=0;
+    txt.textContent=e.message==='The camera does not answer'?'The connection was lost. The update may still be running, do not cut the power.':e.message;toast(e.message,true);}
+}
+
+/* Settings file: only what is the same for every camera. Never the name, WiFi, address,
+   passwords or the MQTT topic (each camera needs its own). */
+const IMG_KEYS=['brightness','contrast','sharpness','flip','mirror','wdr','osd_time','frequency','state_led','speaker_vol','md_switch','md_sensitivity','vision_mode','ir_mode'];
+const CONF_KEYS=['MDNS_ENABLE','ONVIF_ENABLE','TELNET_ENABLE','BTN_SHORT','BTN_LONG','MQTT_BROKER','MQTT_PORT','MQTT_USER','MQTT_HA'];
+/* an empty value means the default; write down what it means, as the switches above show it */
+const confVal=(k,v)=>{v=v==null?'':String(v);
+  if(k==='ONVIF_ENABLE')return v==='1'?'1':'0';
+  if(/_ENABLE$|^MQTT_HA$/.test(k))return v==='0'?'0':'1';
+  if(k==='BTN_SHORT')return v||'chime';if(k==='BTN_LONG')return v||'reboot';if(k==='MQTT_PORT')return v||'1883';
+  return v;};
+$('bBackup').onclick=busy($('bBackup'),async()=>{
+  const[d,c,s]=await Promise.all([api('/api/settings'),api('/api/config'),api('/api/status')]);
+  const m={...MAP,vision_mode:['night','vision_mode'],ir_mode:['night','ir_mode']},image={},config={};
+  IMG_KEYS.forEach(k=>{const p=m[k];if(d[p[0]]&&d[p[0]][p[1]]!==undefined)image[k]=d[p[0]][p[1]];});
+  CONF_KEYS.forEach(k=>{if(c[k]!==undefined)config[k]=confVal(k,c[k]);});
+  const f={type:'lsccam-settings',version:1,saved:new Date().toISOString(),firmware:s.fw_version,camera:s.hostname,image,config,recording:s.record&&s.record.enabled?1:0};
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(f,null,1)],{type:'application/json'}));
+  a.download=(s.hostname||'camera').toLowerCase()+'-settings.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);toast('Saved');
+});
+$('bRestore').onclick=()=>{$('setFile').value='';$('setFile').click();};
+$('setFile').onchange=async()=>{
+  const f=$('setFile').files[0];if(!f)return;
+  let j=null;try{j=JSON.parse(await f.text());}catch(e){}
+  if(!j||j.type!=='lsccam-settings'||!j.image||typeof j.image!=='object'||!j.config||typeof j.config!=='object'){fail(new Error('This is not a settings file of this camera'));return;}
+  if(!await ask('Load these settings?','From '+String(j.camera||'a camera').slice(0,40)+', saved '+String(j.saved||'').slice(0,10)+'.\n\nThis camera keeps its name, WiFi, address and passwords. An MQTT password has to be typed again.','Load'))return;
+  const b=$('bRestore');b.disabled=true;
+  try{
+    const img={},conf={};
+    IMG_KEYS.forEach(k=>{const v=j.image[k];if(/^\d{1,3}$/.test(String(v)))img[k]=String(v);});
+    CONF_KEYS.forEach(k=>{const v=j.config[k];if(typeof v==='string'&&v.length<128&&!/['"\\`$\n\r]/.test(v))conf[k]=confVal(k,v);});
+    if(Object.keys(img).length)await save('/api/settings',img);
+    if(Object.keys(conf).length)await save('/api/config',conf);
+    if(j.recording===0||j.recording===1)await sh("printf '"+j.recording+"' > /etc/config/rec_on");
+    toast('Settings loaded');await Promise.all([loadSettings(),loadConfig(),status()]);setTimeout(still,1500);
+  }catch(e){fail(e);}finally{b.disabled=false;}
+};
 
 /* ---------- start ---------- */
 status().then(()=>show(location.hash.slice(1)));

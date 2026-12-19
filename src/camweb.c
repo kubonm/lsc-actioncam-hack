@@ -1248,6 +1248,8 @@ static void handle_api_shell(int fd, const char *body) {
 /* POST /api/firmware : raw body = 5MB mtd7 image, written by mtd_update. That tool stops the
    rest of the system first (it runs from the very flash being rewritten), verifies every byte
    and reboots by itself; camweb only reports the result. See dev/mtd_update.c. */
+static void flash_image(int client_fd, long clen, int force);
+
 static void handle_api_firmware(int client_fd, char *buffer, int n, int force) {
     long clen = 0;
     char *cl = strcasestr(buffer, "Content-Length:");
@@ -1285,6 +1287,11 @@ static void handle_api_firmware(int client_fd, char *buffer, int n, int force) {
         send_response(client_fd, 400, "Bad Request", "application/json", e);
         return;
     }
+    flash_image(client_fd, clen, force);
+}
+
+/* /tmp/fw_upload.bin is complete and the update lock is held: check the label, write, answer. */
+static void flash_image(int client_fd, long clen, int force) {
     /* build.sh writes "LSCFW1 <bundle> <version>" into the last 64 bytes (unused padding). An image
        for another camera would not start, so refuse it unless the user insists (images up to
        f77d9d1 have no label). */
@@ -1338,6 +1345,53 @@ static void handle_api_firmware(int client_fd, char *buffer, int n, int force) {
     }
 }
 
+/* POST /api/firmware/github  version=<7 hex>&sha256=<64 hex>
+   One-click update: the camera downloads the release image from this project's GitHub releases.
+   The bundled wget (BusyBox) cannot check TLS certificates, so the image is trusted only if its
+   SHA-256 matches the one the browser read from the GitHub API over a checked connection. The
+   URL is built here from the version, so nothing else can be fetched. */
+static void handle_api_firmware_github(int client_fd, const char *body) {
+    char ver[16] = {0}, sum[80] = {0};
+    form_field(body, "version", ver, sizeof(ver));
+    form_field(body, "sha256", sum, sizeof(sum));
+    if (strlen(ver) != 7 || strspn(ver, "0123456789abcdef") != 7 ||
+        strlen(sum) != 64 || strspn(sum, "0123456789abcdef") != 64) {
+        send_response(client_fd, 400, "Bad Request", "application/json", "{\"error\":\"version or checksum missing\"}");
+        return;
+    }
+    const char *wg = "/usr/local/wget";
+    if (access(wg, X_OK) != 0) {
+        send_response(client_fd, 500, "Error", "application/json", "{\"error\":\"this firmware cannot download updates\"}");
+        return;
+    }
+    int lk = open("/tmp/.fw_upload.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (lk < 0 || flock(lk, LOCK_EX | LOCK_NB) != 0) {
+        send_response(client_fd, 409, "Conflict", "application/json", "{\"error\":\"another firmware update is running\"}");
+        return;
+    }
+    char cmd[320], line[160] = {0};
+    unlink("/tmp/fw_upload.bin");
+    snprintf(cmd, sizeof(cmd), "%s -q -T 30 -O /tmp/fw_upload.bin "
+        "https://github.com/kubonm/lsc-actioncam-hack/releases/download/fw-%s/mtd7_%s.bin 2>/dev/null; "
+        "sha256sum /tmp/fw_upload.bin 2>/dev/null", wg, ver, ver);
+    FILE *pp = popen(cmd, "r");                 /* exit status unreliable (SIGCHLD), read the output */
+    if (pp) { if (!fgets(line, sizeof(line), pp)) line[0] = 0; while (fgetc(pp) != EOF) {} pclose(pp); }
+    struct stat st;
+    if (stat("/tmp/fw_upload.bin", &st) != 0 || st.st_size != 5242880) {
+        unlink("/tmp/fw_upload.bin");
+        send_response(client_fd, 502, "Bad Gateway", "application/json",
+            "{\"error\":\"Download from GitHub failed: does the camera reach the internet? Nothing was written\"}");
+        return;
+    }
+    if (strncmp(line, sum, 64) != 0) {
+        unlink("/tmp/fw_upload.bin");
+        send_response(client_fd, 422, "Unprocessable", "application/json",
+            "{\"error\":\"The download does not match the checksum of the release. Nothing was written\"}");
+        return;
+    }
+    flash_image(client_fd, 5242880, 0);
+}
+
 static void handle_client(int client_fd) {
     char buffer[BUFFER_SIZE];
     int n = 0, r;
@@ -1351,7 +1405,8 @@ static void handle_client(int client_fd) {
         char *he = strstr(buffer, "\r\n\r\n");
         if (he) {
             req_header(buffer, "Content-Length", cl, sizeof(cl));
-            if (strncmp(buffer, "POST /api/firmware", 18) == 0 || n - (he + 4 - buffer) >= atol(cl)) break;
+            if ((strncmp(buffer, "POST /api/firmware", 18) == 0 && (buffer[18] == ' ' || buffer[18] == '?')) ||
+                n - (he + 4 - buffer) >= atol(cl)) break;
         }
         if (n >= (int)sizeof(buffer) - 1) break;
     }
@@ -1399,6 +1454,11 @@ static void handle_client(int client_fd) {
     char *body = strstr(buffer, "\r\n\r\n");
     if (body) body += 4;
     else body = "";
+
+    if (strcmp(uri, "/api/firmware/github") == 0 && is_post) {
+        handle_api_firmware_github(client_fd, body);
+        return;
+    }
 
     if (strncmp(uri, "/api/", 5) == 0) {
         if (strcmp(uri, "/api/status") == 0) {

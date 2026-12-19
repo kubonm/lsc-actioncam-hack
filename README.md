@@ -19,7 +19,10 @@ installation.
 
 ## What it does
 
-- **WebUI** on port 81 for computer and phone, light and dark: live picture, settings, recordings, logs, firmware
+- **WebUI** on port 81 for computer and phone, light and dark: live picture, settings, recordings, logs, firmware.
+  It tells when a newer release is out (your browser asks GitHub, at most every 6 hours) and updates with one click:
+  the camera downloads the image and writes it only if its SHA-256 matches the one GitHub gave the browser. Settings
+  can be saved to a file that another camera can load (without name, WiFi, address and passwords)
   update over WiFi
 - **RTSP** `rtsp://CAMERA_IP:554/main_ch`, 1080p H.264, 15 fps by day and 10 fps at night
 - **Motion detection** with recording to the SD card, oldest clips are deleted when the card is full
@@ -80,6 +83,8 @@ your own camera.
    CROSS=/opt/arm-linux-musleabi-cross/bin/arm-linux-musleabi- build/build.sh mtd7.bin
    ```
 
+   It downloads the BusyBox 1.36.1 source once into `build/cache/` (checked by SHA-256; or set `BUSYBOX` to the
+   tarball) for the small `wget` of the one-click update.
    The result is `out/mtd7_<commit>.bin` and the flashing tool `out/mtd_update`. The script accepts the
    vendor versions 6.2802.61.133 and 6.2802.78.158. `src/snap_hook.c` calls functions inside the vendor program
    `anyka_ipc`; their addresses are looked up by name, but with another version somebody has to check that they still
