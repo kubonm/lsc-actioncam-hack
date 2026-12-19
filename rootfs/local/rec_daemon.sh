@@ -1,4 +1,8 @@
 #!/bin/sh
+# Motion-record controller v6 = v5, but it waits while no writable SD card is mounted on /mnt.
+# Seen on cam1 (no card, rec_on=1): every motion burst sent RECORD 1, found no clip and ran
+# three useless soft restarts. Now nothing is sent until a card is mounted read-write.
+#
 # Motion-record controller v5 = v4, but the health check no longer misreads normal recording.
 # Measured on cam2 2026-12-04: the native recorder creates its clip in .record_tmp at once
 # (28 B header) and then writes it in ~0.5 MB chunks, about every 22-24 s in daylight and
@@ -22,7 +26,7 @@ LOG=${LOG:-/tmp/rec_daemon.log}
 GRACE=12                 # s after REC start: the recorder must have created this burst's clip
 NOGROW_JAM=150           # s of zero growth of that clip = jammed (normal gap is ~24 s)
 
-rec=0; until=0; recstart=0; last_bytes=0; last_grow=0; jam_tries=0
+rec=0; until=0; recstart=0; last_bytes=0; last_grow=0; jam_tries=0; nocard=0
 
 # Size of the clip this recording session created, or -1 if there is none yet.
 # Clip names carry their start time: <date>_<time>_<epoch>_01.mp4. The recorder starts a
@@ -38,11 +42,27 @@ rec_bytes() {
     echo -1
 }
 
-echo "$(date +%H:%M:%S) rec_daemon v5 started (pid $$)" >> "$LOG"
+echo "$(date +%H:%M:%S) rec_daemon v6 started (pid $$)" >> "$LOG"
 while :; do
     if [ "$(cat /etc/config/rec_on 2>/dev/null)" != "1" ]; then
         if [ "$rec" = "1" ]; then "$SEND" "RECORD 0" >/dev/null 2>&1; rec=0; fi
         sleep 2; continue
+    fi
+    # Only a real, writable card counts: the rootfs fstab can leave a tmpfs on /mnt, and vfat
+    # is mounted errors=remount-ro, so a card error turns it read-only and nothing gets saved.
+    card=$(grep '^/dev/mmcblk[^ ]* /mnt ' /proc/mounts | head -n 1 | cut -d' ' -f4)
+    case "$card" in
+        rw|rw,*) cardstate=ok ;;
+        '') cardstate="no SD card mounted" ;;
+        *) cardstate="SD card is read-only (card error)" ;;
+    esac
+    if [ "$cardstate" != ok ]; then
+        if [ "$rec" = "1" ]; then "$SEND" "RECORD 0" >/dev/null 2>&1; rec=0; fi
+        [ "$nocard" = "$cardstate" ] || echo "$(date +%H:%M:%S) $cardstate -> recording waits" >> "$LOG"
+        nocard=$cardstate; sleep 5; continue
+    fi
+    if [ "$nocard" != "0" ]; then
+        echo "$(date +%H:%M:%S) writable SD card mounted -> recording armed" >> "$LOG"; nocard=0
     fi
     now=$(date +%s)
 

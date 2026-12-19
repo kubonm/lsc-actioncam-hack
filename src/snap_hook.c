@@ -456,6 +456,30 @@ static void install_jpeg_keep(void) {
     if (patch_code(op, jump, 2) == 0 && patch_code(call, &none, 1) == 0) log_hook("jpeg encoder: will be opened only once");
 }
 
+/* New RTSP viewer: a player can only start showing video at a keyframe, and the main stream
+   makes one every 30 frames (2 s by day, 3 s at night). The native RTSP server reads client
+   requests with recv() through the PLT, so this preloaded recv() sees them. On PLAY the vendor's
+   own ht_video_codec_request_idr(0) asks the main encoder for a keyframe right away.
+   LD_PRELOAD also loads this into processes started after anyka_ipc: there g_is_ipc stays 0 and
+   recv() only passes the call on. */
+#include <sys/syscall.h>
+typedef int (*request_idr_fn)(int chn);
+static volatile int g_is_ipc;
+
+ssize_t recv(int fd, void *buf, size_t len, int flags) {
+    ssize_t n = syscall(SYS_recvfrom, fd, buf, len, flags, NULL, NULL);
+    if (g_is_ipc && n >= 5 && memcmp(buf, "PLAY ", 5) == 0) {
+        static int logged;
+        int r = ((request_idr_fn)A(ht_video_codec_request_idr))(0);
+        if (logged < 20) {
+            char m[64]; logged++;
+            snprintf(m, sizeof(m), "RTSP PLAY: keyframe requested (%d)", r);
+            log_hook(m);
+        }
+    }
+    return n;
+}
+
 struct audio_play_task {
     char path[128];
 };
@@ -1297,6 +1321,7 @@ void init_snap_hook(void) {
         close(fd);
     }
     if (strstr(comm, "anyka_ipc")) {
+        g_is_ipc = 1;
         install_gpio_hook();
         install_alarm_hook();
         install_venc_guard();

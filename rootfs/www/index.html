@@ -476,9 +476,9 @@ async function status(){
   const q=s.wifi.signal_dbm,w=q>=-55?['Excellent','ok']:q>=-67?['Good','ok']:q>=-75?['Weak','warn']:['Very weak','bad'];
   $('fWifi').textContent=w[0];$('fSsid').textContent=s.wifi.ssid||'';
   $('nSsid').textContent=s.wifi.ssid||'Not connected';$('nSig').textContent=w[0]+' signal, '+q+' dBm';
-  const sd=s.sdcard,ok=sd.detected&&sd.mounted;
-  $('fSd').textContent=ok?gb(sd.free_mb)+' free':sd.detected?'Not readable':'None';$('fSd2').textContent=ok?'of '+gb(sd.total_mb):sd.detected?'erase it under System':'no recording';
-  $('sSd').textContent=ok?gb(sd.used_mb)+' used, '+gb(sd.free_mb)+' free':sd.detected?'Not readable':'No card in the camera';$('bFormat').disabled=!sd.detected;
+  const sd=s.sdcard,ro=sd.mounted&&sd.readonly,ok=sd.detected&&sd.mounted&&!ro;
+  $('fSd').textContent=ok?gb(sd.free_mb)+' free':ro?'Read-only':sd.detected?'Not readable':'None';$('fSd2').textContent=ok?'of '+gb(sd.total_mb):ro?'card error, no recording':sd.detected?'erase it under System':'no recording';
+  $('sSd').textContent=ok?gb(sd.used_mb)+' used, '+gb(sd.free_mb)+' free':ro?'Read-only after a card error: nothing is recorded. Restart the camera, or erase the card':sd.detected?'Not readable':'No card in the camera';$('bFormat').disabled=!sd.detected;
   $('fRam').textContent=s.ram.usage_pct+' % used';$('fLoad').textContent='load '+s.load.toFixed(1);
   $('fView').textContent=s.services.rtsp_clients;
   $('fUp').textContent=ago(s.uptime_sec);$('fVer').textContent='firmware '+s.fw_version;$('sVer').textContent='Version '+s.fw_version;

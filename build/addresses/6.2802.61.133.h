@@ -24,6 +24,7 @@
 #define ADDR_ht_record_alarm_stop 0x000bbf7c
 #define ADDR_ht_record_manual_start 0x000bc04c
 #define ADDR_ht_record_manual_stop 0x000bc0dc
+#define ADDR_ht_video_codec_request_idr 0x000c049c
 #define ADDR_ht_video_codec_set_brightness 0x000c075c
 #define ADDR_ht_video_codec_set_contrast 0x000c0814
 #define ADDR_ht_video_codec_set_effect 0x000c08cc

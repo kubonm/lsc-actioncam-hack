@@ -437,13 +437,21 @@ static void handle_status(int fd) {
 
     /* MicroSD check */
     int sd_detected = (access("/dev/mmcblk0", F_OK) == 0 || access("/dev/mmcblk0p1", F_OK) == 0);
-    int sd_mounted = 0;
+    int sd_mounted = 0, sd_readonly = 0;
     long sd_total_mb = 0, sd_free_mb = 0, sd_used_mb = 0;
     f = fopen("/proc/mounts", "r");
     if (f) {
         char line[256];
         while (fgets(line, sizeof(line), f)) {
-            if (strstr(line, " /mnt ")) { sd_mounted = 1; break; }
+            if (strstr(line, " /mnt ")) {
+                /* vfat is mounted errors=remount-ro: after a card error it turns read-only and
+                   recording silently saves nothing. Fields: dev dir type options ... */
+                char dev[64], dir[64], type[32], opts[160];
+                sd_mounted = 1;
+                if (sscanf(line, "%63s %63s %31s %159s", dev, dir, type, opts) == 4 &&
+                    (strcmp(opts, "ro") == 0 || strncmp(opts, "ro,", 3) == 0)) sd_readonly = 1;
+                break;
+            }
         }
         fclose(f);
     }
@@ -510,7 +518,7 @@ static void handle_status(int fd) {
              "\"cpu\":{\"load_1m\":%.2f,\"load_5m\":%.2f,\"load_15m\":%.2f,\"usage_pct\":%d},"
              "\"ram\":{\"total_kb\":%ld,\"used_kb\":%ld,\"free_kb\":%ld,\"avail_kb\":%ld,\"usage_pct\":%d},"
              "\"wifi\":{\"ssid\":\"%s\",\"signal_dbm\":%d,\"ip\":\"%s\",\"mac\":\"%s\"},"
-             "\"sdcard\":{\"detected\":%s,\"mounted\":%s,\"total_mb\":%ld,\"used_mb\":%ld,\"free_mb\":%ld},"
+             "\"sdcard\":{\"detected\":%s,\"mounted\":%s,\"readonly\":%s,\"total_mb\":%ld,\"used_mb\":%ld,\"free_mb\":%ld},"
              "\"record\":{\"enabled\":%s,\"active\":%s},"
              "\"motion\":{\"detected\":%s},"
              "\"privacy\":%s,"
@@ -521,6 +529,7 @@ static void handle_status(int fd) {
              mem_total, mem_used, mem_free, mem_avail, mem_pct,
              ssid_j, signal_dbm, wifi_ip, wifi_mac,
              sd_detected ? "true" : "false", sd_mounted ? "true" : "false",
+             sd_readonly ? "true" : "false",
              sd_total_mb, sd_used_mb, sd_free_mb,
              rec_on ? "true" : "false", rec_active ? "true" : "false",
              motion_detected ? "true" : "false",
