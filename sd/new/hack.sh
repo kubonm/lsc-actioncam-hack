@@ -109,6 +109,14 @@ mkdir -p "${SD_DIR}/logs"
 load_cfg
 exec >>"${LOG_FILE}" 2>&1
 
+# Our firmware is already installed: this card is done. Doing anything now would bind files of
+# the card over the system (they break as soon as the card is pulled), open the card's telnet
+# on port 24 and could flash again. So only say so and stop.
+if [ -f /usr/local/fw_version ] || [ -f /usr/lib/libsnap_hook.so ]; then
+  log "our firmware $(cat /usr/local/fw_version 2>/dev/null) is installed -> the card does nothing, remove it"
+  exit 0
+fi
+
 /bin/sh "${SCRIPTS_DIR}/sounds.sh" >/dev/null 2>&1
 
 log "hack.sh starting"

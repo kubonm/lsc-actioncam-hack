@@ -106,11 +106,16 @@ MQTT_USER=
 MQTT_PASS=
 CAMHEAD
 cat <<'CAMTAIL'
-# --- one-shot success signal: blink the status LED 5x on first boot ---
-# autorun.sh sources this file; this backgrounds a waiter that blinks state_led
-# 5x after provisioning, then marks itself done so it never repeats.
+# --- one-shot success signal on first boot: three ding-dongs + status LED blinks 5x ---
+# autorun.sh sources this file; this backgrounds a waiter that plays the sound once the camera
+# application can (snap.sock), blinks state_led 5x, then marks itself done so it never repeats.
 if [ ! -f /etc/config/.provisioned ]; then
-  ( sleep 10
+  ( n=0; while [ ! -S /tmp/snap.sock ] && [ $n -lt 120 ]; do sleep 1; n=$((n+1)); done
+    sleep 8
+    # three ding-dongs = done. The chime goes through the talk/ADEC path: the vendor file player
+    # says OK but plays nothing once the camera application runs.
+    snapcmd DONE 2>/dev/null | grep -q OK ||
+      for c in 1 2 3; do snapcmd PING >/dev/null 2>&1; sleep 6; done   # older firmware without DONE
     L=/sys/class/leds/state_led
     echo none > "$L/trigger" 2>/dev/null
     n=0; while [ $n -lt 5 ]; do

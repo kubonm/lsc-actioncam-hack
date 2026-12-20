@@ -11,12 +11,14 @@ supported cameras in the main README.
    `out/mtd7_<commit>.bin` to the card as `mtd7_final.bin` and `out/mtd_update` as `mtd_update`, it is then used
    instead. Without `kit/` and without these files the camera only makes a backup.
 4. Insert the card into the camera while it is **off**, then power it on.
-5. The camera joins the WiFi, saves its whole flash to `backup/` on the card, builds the firmware, writes it, checks it
-   and restarts. It takes **about 10 to 15 minutes**. Do not cut the power. Afterwards the status LED blinks five times.
-6. Remove the card.
-7. Copy `backup/` from the card to your computer. It is the only way back to the original firmware. Do not publish it,
+5. The camera joins the WiFi, saves its whole flash to `backup/` on the card, puts the firmware together, writes it,
+   checks it and restarts. With `mtd7_final.bin` on the card (your own build) this takes a few minutes, building the
+   firmware on the camera takes longer. Do not cut the power. The LED is on, then blinks, the camera restarts and chimes.
+6. **Done** when you hear **three ding-dongs** and the status LED blinks five times.
+7. Remove the card. Left in, it does nothing any more: the card stops as soon as it sees our firmware.
+8. Copy `backup/` from the card to your computer. It is the only way back to the original firmware. Do not publish it,
    `mtd6.bin` contains your WiFi password.
-8. Open `http://CAMERA_IP:81` (`root` / `LSCActionCam`) and change the password.
+9. Open `http://CAMERA_IP:81` (`root` / `LSCActionCam`) and change the password.
 
 No five blinks after 20 minutes? Look into `logs/autoflash.*.log` on the card.
 

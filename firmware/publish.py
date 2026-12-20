@@ -2,7 +2,8 @@
 """Publish a firmware image: python firmware/publish.py <image.bin> <commit hash>
 
 Afterwards firmware/ holds exactly one image, the newest one (mtd7_<hash>.bin), LATEST.txt
-describes it, previous images are in firmware/older/ and the recovery kit is rebuilt.
+describes it, previous images are in firmware/older/, the recovery kit is rebuilt and sd/new/ gets the
+kit of this release (out/kit from build/release.sh), so sd/new/ is the ready new-camera card.
 Run it after the image has been flashed and checked on the cameras.
 """
 import glob, hashlib, os, re, shutil, subprocess, sys, time
@@ -49,6 +50,20 @@ def main():
                 f"published: {time.strftime('%Y-%m-%d %H:%M')}\nchange:    {r.stdout.strip()}\n")
     subprocess.run([sys.executable, os.path.join(ROOT, "sd", "recovery", "prepare_sd.py"),
                     "--build", dst, "--version", ver], check=True)
+    # sd/new/ = the new-camera card: our part (kit/) must belong to exactly this image
+    kit, card_kit = os.path.join(ROOT, "out", "kit"), os.path.join(ROOT, "sd", "new", "kit")
+    exp = os.path.join(kit, "expected.txt")
+    if os.path.isfile(exp) and md5(dst) in open(exp, encoding="utf-8").read():
+        if os.path.isdir(card_kit):
+            shutil.rmtree(card_kit)
+        shutil.copytree(kit, card_kit)
+        print("sd/new/kit = kit of " + ver)
+        # and the ready image: the card then writes it at once instead of building it on the camera
+        # (several minutes). Ignored by git, so the public card still builds from the camera's own firmware.
+        shutil.copy2(dst, os.path.join(ROOT, "sd", "new", "mtd7_final.bin"))
+        print("sd/new/mtd7_final.bin = " + name)
+    else:
+        print("WARNING: out/kit does not belong to this image, sd/new/kit left as it was")
     print(f"Published firmware/{name}")
 
 

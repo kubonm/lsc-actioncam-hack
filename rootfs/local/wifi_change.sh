@@ -20,7 +20,7 @@ done
 if [ $ok = 1 ] && [ -z "$STATIC_IP" ]; then
   killall udhcpc 2>/dev/null; ifconfig wlan0 0.0.0.0
   udhcpc -i wlan0 -n -q -t 8 >/dev/null 2>&1 || ok=0      # -n: give up if there is no address
-  [ $ok = 1 ] && udhcpc -i wlan0 -b >/dev/null 2>&1        # keep one running for renewals
+  [ $ok = 1 ] && sh /usr/local/dhcp.sh                     # keep one running for renewals, with our name
 fi
 
 if [ $ok = 1 ]; then
@@ -35,7 +35,7 @@ if [ $ok = 1 ]; then
   sync; echo ok > /tmp/wifi_result
 else
   wpa_cli -i wlan0 reconfigure >/dev/null 2>&1             # the old network is still in $CONF
-  if [ -z "$STATIC_IP" ]; then killall udhcpc 2>/dev/null; udhcpc -i wlan0 -b >/dev/null 2>&1; fi
+  [ -z "$STATIC_IP" ] && sh /usr/local/dhcp.sh
   echo failed > /tmp/wifi_result
 fi
 rm -f /tmp/wifi_changing

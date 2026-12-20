@@ -26,8 +26,13 @@ int main(int argc, char **argv) {
         close(s);
         return 3;
     }
-    char msg[256];
-    int len = snprintf(msg, sizeof(msg), "%s\n", argv[1]);
+    /* all arguments, joined by spaces: "snapcmd PLAY /usr/share/x.mp3" sends "PLAY /usr/share/x.mp3"
+       (it used to send argv[1] only, so every two-word command answered ERR) */
+    char msg[256]; int len = 0;
+    for (int i = 1; i < argc && len < (int)sizeof(msg) - 2; i++)
+        len += snprintf(msg + len, sizeof(msg) - 1 - len, i > 1 ? " %s" : "%s", argv[i]);
+    if (len > (int)sizeof(msg) - 2) len = sizeof(msg) - 2;
+    msg[len++] = '\n';
     write(s, msg, len);
     char buf[128] = {0};
     int n = read(s, buf, sizeof(buf) - 1);

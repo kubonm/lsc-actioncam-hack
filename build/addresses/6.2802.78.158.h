@@ -29,7 +29,6 @@
 #define ADDR_ht_video_codec_request_idr 0x000c15c4
 #define ADDR_ht_video_codec_set_brightness 0x000c198c
 #define ADDR_ht_video_codec_set_contrast 0x000c1aac
-#define ADDR_ht_video_codec_set_effect 0x000c1ce0
 #define ADDR_ht_video_codec_set_flip 0x000c1698
 #define ADDR_ht_video_codec_set_flip_and_mirror 0x000c1830
 #define ADDR_ht_video_codec_set_mirror 0x000c1764

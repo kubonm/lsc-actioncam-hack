@@ -237,6 +237,7 @@ static void set_camera_hostname(const char *name) {
         fclose(f);
     }
     sethostname(name, strlen(name));
+    system("sh /usr/local/dhcp.sh </dev/null >/dev/null 2>&1 &");   /* the router learns the new name */
 
     /* Update /tmp/hosts */
     f = fopen("/tmp/hosts", "w");

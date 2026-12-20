@@ -1,5 +1,12 @@
 --- a/sbin/ethernet.sh
 +++ b/sbin/ethernet.sh
+@@ -118,5 +118,5 @@
+     echo "backdns:$BACKDNS"
+     if test $DHCP -eq 1 ; then
+-        udhcpc -i wlan0 -x hostname:IPCamera &
++        udhcpc -i wlan0 -x hostname:"$(head -1 /etc/config/hostname 2>/dev/null || echo lscactioncam)" &
+     else
+         ifconfig wlan0 $IPADDR netmask $NETMASK
 @@ -157,10 +157,8 @@
                  echo "wifi run ap mode." 
              else

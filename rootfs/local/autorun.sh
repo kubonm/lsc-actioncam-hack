@@ -176,7 +176,10 @@ echo 1 > /sys/class/gpio/gpio69/value 2>/dev/null
       sleep 5
     done
   else
-    # DHCP mode: ensure DNS fallback if DHCP gave none
+    # DHCP mode: a client that renews the lease and tells the router this camera's name
+    # (the vendor one says "IPCamera" and is often not running any more)
+    sh /usr/local/dhcp.sh
+    # ensure DNS fallback if DHCP gave none
     k=0
     while [ $k -lt 24 ]; do
       if [ ! -s /etc/resolv.conf ] || ! grep -q nameserver /etc/resolv.conf 2>/dev/null; then
@@ -200,7 +203,7 @@ echo 1 > /sys/class/gpio/gpio69/value 2>/dev/null
       bad=$((bad + 1))
       if [ $((bad % 6)) -eq 0 ]; then
         wpa_cli -i wlan0 reassociate >/dev/null 2>&1
-        if [ -z "$STATIC_IP" ] && [ -z "$G" ]; then killall udhcpc 2>/dev/null; udhcpc -i wlan0 -b >/dev/null 2>&1; fi
+        [ -z "$G" ] && sh /usr/local/dhcp.sh
       fi
       if [ "$bad" -ge 60 ]; then
         NOW=`date +%s`; LAST=`cat /etc/config/.net_reboot_at 2>/dev/null`; [ -z "$LAST" ] && LAST=0

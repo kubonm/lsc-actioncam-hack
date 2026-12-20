@@ -102,10 +102,17 @@ static int g_cur_flip = 0, g_cur_mirror = 0;
    and mirror-only MUST use the dedicated setters; set_flip_and_mirror is only for
    both-on (180) or both-off. Passing (flip,mirror) to it was the bug that made
    mirror a no-op and flip behave like 180. */
-static int (*vc_set_effect)(int,int) = (int(*)(int,int))A(ht_video_codec_set_effect); /* ht_video_codec_set_effect(8, bitmask) */
+/* Orientation through the native setters, which exist with the same one-argument form in
+   6.2802.61.133 and 6.2802.78.158. Each one sets the whole orientation (effect type 8 bitmask,
+   corrected for an inverted sensor), so pick the one that matches: none / flip / mirror / both.
+   Do not call ht_video_codec_set_effect directly: 61.133 has set_effect(type, value), 78.158
+   set_effect(channel, type, value) for every video channel. Calling it the old way on 78.158
+   did nothing, so flip and mirror were broken from 8799ece on. */
 static void apply_fm(int flip, int mirror) {
-    /* set_effect type 8 = orientation bitmask: bit0=flip(V), bit1=mirror(H), 3=180. */
-    vc_set_effect(8, (flip ? 1 : 0) | (mirror ? 2 : 0));
+    if (flip && mirror)  vc_flipmir1(1);
+    else if (flip)       vc_flip(1);
+    else if (mirror)     vc_mirror(1);
+    else                 vc_flipmir1(0);
 }
 extern int IPC_APP_set_sleep_mode(int onoff) __attribute__((weak));
 extern int IPC_APP_format_sd(void) __attribute__((weak));
@@ -625,7 +632,7 @@ static void play_audio_file_async(const char *path) {
    PING handler returns immediately. A-law by default (matches RTSP); `touch
    /tmp/chime_ulaw` switches to u-law live, no rebuild. */
 static void *chime_worker(void *arg) {
-    (void)arg;
+    int times = (int)(intptr_t)arg; if (times < 1 || times > 5) times = 1;   /* DONE plays it 3x */
     if (__sync_lock_test_and_set(&g_chime_busy, 1)) return NULL; /* one chime at a time */
 
     /* u-law is the correct variant for the talk ADEC (confirmed on hardware);
@@ -650,12 +657,15 @@ static void *chime_worker(void *arg) {
         usleep(120000);                 /* let AI/AO + ADEC settle before the first frame */
     }
 
-    int off = 0;
-    while (off < dlen) {
-        int n = (dlen - off > 320) ? 320 : (dlen - off);
-        if (ht_play_talk) ht_play_talk((void*)(data + off), n);
-        off += n;
-        usleep(40000);                  /* 40 ms/frame -> realtime pacing */
+    for (int t = 0; t < times; t++) {   /* all repeats in one talk session: no gaps, none dropped */
+        if (t) usleep(350000);
+        int off = 0;
+        while (off < dlen) {
+            int n = (dlen - off > 320) ? 320 : (dlen - off);
+            if (ht_play_talk) ht_play_talk((void*)(data + off), n);
+            off += n;
+            usleep(40000);              /* 40 ms/frame -> realtime pacing */
+        }
     }
     usleep(150000);                     /* drain the tail through AO */
 
@@ -672,10 +682,11 @@ static void *chime_worker(void *arg) {
     return NULL;
 }
 
-static void play_chime(void) {
+static void play_chime_n(int times) {
     pthread_t tid;
-    if (pthread_create(&tid, NULL, chime_worker, NULL) == 0) pthread_detach(tid);
+    if (pthread_create(&tid, NULL, chime_worker, (void *)(intptr_t)times) == 0) pthread_detach(tid);
 }
+static void play_chime(void) { play_chime_n(1); }
 
 /* Take snapshot: writes atomically to /tmp/snapshot.jpg */
 static int do_snapshot(void) {
@@ -1102,6 +1113,9 @@ static void *snap_thread(void *arg) {
         if (strncmp(cmd, "PLAY ", 5) == 0) {
             play_audio_file_async(cmd + 5);
             send(cfd, "OK\n", 3, MSG_NOSIGNAL);
+        } else if (strcmp(cmd, "DONE") == 0) {
+            play_chime_n(3);   /* "finished": three chimes, e.g. at the end of the SD card installation */
+            send(cfd, "OK\n", 3, MSG_NOSIGNAL);
         } else if (strcmp(cmd, "PING") == 0 || strcmp(cmd, "CHIME") == 0) {
             play_chime();   /* talk/ADEC path (file-player is BUSY at runtime) */
             send(cfd, "OK\n", 3, MSG_NOSIGNAL);
@@ -1117,8 +1131,8 @@ static void *snap_thread(void *arg) {
             g_cur_mirror = v; apply_fm(g_cur_flip, g_cur_mirror);
             send(cfd, "OK\n", 3, MSG_NOSIGNAL);
         } else if (strncmp(cmd, "EFFECT ", 7) == 0) {
-            /* DEBUG: drive ht_video_codec_set_effect(8, N) directly, N=0..3 */
-            ((int(*)(int,int))A(ht_video_codec_set_effect))(8, atoi(cmd + 7));
+            /* DEBUG: orientation bitmask N=0..3 (bit0 flip, bit1 mirror), until the next re-apply */
+            { int n = atoi(cmd + 7); apply_fm(n & 1, n & 2); }
             send(cfd, "OK\n", 3, MSG_NOSIGNAL);
         } else if (strncmp(cmd, "OSD ", 4) == 0) {
             if (IPC_APP_set_watermark_onoff) IPC_APP_set_watermark_onoff(atoi(cmd + 4));

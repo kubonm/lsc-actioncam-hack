@@ -147,7 +147,7 @@
 +					sleep 5
 +					if ! ping -c 1 -W 2 "$GW" >/dev/null 2>&1; then
 +						wpa_cli -i wlan0 reassociate >/dev/null 2>&1
-+						( STATIC_IP=; . /etc/config/cam.conf 2>/dev/null; [ -z "$STATIC_IP" ] ) && { killall udhcpc 2>/dev/null; udhcpc -i wlan0 -b >/dev/null 2>&1; }
++						sh /usr/local/dhcp.sh
 +					fi
 +				fi
 +			fi
