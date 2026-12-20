@@ -486,7 +486,7 @@ async function status(){
   $('fRam').textContent=s.ram.usage_pct+' % used';$('fLoad').textContent='load '+s.load.toFixed(1);
   $('fView').textContent=s.services.rtsp_clients;
   $('fUp').textContent=ago(s.uptime_sec);$('fVer').textContent='firmware '+s.fw_version+(fwNew&&fwNew!==s.fw_version?', '+fwNew+' is out':'');$('sVer').textContent='Version '+s.fw_version;checkFw(s.fw_version);
-  $('rtsp').textContent='rtsp://'+(s.wifi.ip||location.hostname)+':554/main_ch';
+  $('rtsp').textContent='rtsp://'+(s.hostname||'root')+':PASSWORD@'+(s.wifi.ip||location.hostname)+':554/main_ch';
   $('ipNow').textContent='Now '+(s.wifi.ip||'none');
   $('tMotion').hidden=!s.motion.detected;
   const r=s.record;

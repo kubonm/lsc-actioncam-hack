@@ -387,7 +387,7 @@ static void handle_status(int fd) {
     }
 
     int rtsp_clients = 0;
-    FILE *net = popen("netstat -tn 2>/dev/null | grep :554 | grep ESTABLISHED | wc -l", "r");
+    FILE *net = popen("netstat -tn 2>/dev/null | grep ':554 ' | grep ESTABLISHED | wc -l", "r");
     if (net) {
         fscanf(net, "%d", &rtsp_clients);
         pclose(net);

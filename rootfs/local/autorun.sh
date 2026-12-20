@@ -72,11 +72,10 @@ fi
 # reads its config, so native_sd_record works (CHN2 open) and frame-diff MD runs.
 sed -i "s/^record_switch.*/record_switch                  = 1/; s/^md_switch.*/md_switch                      = 1/; s/^md_sensitivity.*/md_sensitivity                 = 2/" /etc/config/_ht_sw_settings.ini 2>/dev/null
 
-# RTSP: leave anyka's native rtsp_demo on its stock port :554 (rtsp_port=554 comes from the
-# baked ini, same as cam3). An earlier dev build moved it to :1554 behind an auth front
-# (rtspd) to add a password + 60s keepalive; that left a DEAD :1554 backend and made cam2
-# reboot repeatedly overnight, while cam3 (plain native RTSP) stayed up. Reverted here.
-# Do NOT re-add a 1554 override without fixing the rtspd backend first.
+# RTSP password: the hook (snap_hook.c) moves anyka's native rtsp_demo to loopback :8554 and
+# serves :554 itself, asking for the master password. Nothing to do here except the health
+# probe below, which must talk to :8554. (An old separate rtspd front on :1554 once made cam2
+# reboot overnight: its health probe hit the password-protected port. Do not bring that back.)
 
 # Status LED control script (respects on/off argument)
 cat << 'LEDEOF' > /tmp/state_led.sh
@@ -246,9 +245,6 @@ sh /usr/local/services.sh &
 pgrep -f /usr/local/buttond >/dev/null || ( /usr/local/buttond ) &
 pgrep -f rec_daemon >/dev/null || ( /usr/local/rec_daemon.sh ) &
 
-# RTSP auth front (rtspd) removed — see the RTSP note above. anyka's native rtsp_demo
-# owns :554 directly (rtsp://<ip>:554/main_ch), the stable config cam3 runs.
-
 # RTSP self-heal: the minimal native rtsp_demo (a thread inside anyka_ipc) can fail two ways:
 #   (a) CRASH  - stops listening on :554, or
 #   (b) WEDGE  - keeps listening and accepts TCP (clients go ESTABLISHED), but the server
@@ -261,9 +257,14 @@ pgrep -f rec_daemon >/dev/null || ( /usr/local/rec_daemon.sh ) &
 # growing cooldown (60 s .. 15 min) keep it from ever looping.
 # busybox `nc -w` limits CONNECT only: on a wedged server nc waits forever, so `timeout` is
 # what bounds the probe (verified on a real wedge 2026-12-03: plain nc hung, this failed in 6s).
+# Probe the SERVER engine directly. With the RTSP password front on (fw baked), anyka's native
+# rtsp_demo moves to loopback :8554 and our auth front owns :554 (an unauthenticated DESCRIBE to
+# :554 would get 401, not 200 - probing it would reboot-loop). So probe whichever port the engine
+# is really on: :8554 if that is listening, else stock :554. Both answer DESCRIBE without auth.
 rtsp_ok() {
-  printf 'DESCRIBE rtsp://127.0.0.1:554/main_ch RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n' \
-    | timeout 6 nc -w 5 127.0.0.1 554 2>/dev/null | grep -q 'RTSP/1.0 200'
+  RP=554; netstat -tln 2>/dev/null | grep -q '127.0.0.1:8554 ' && RP=8554
+  printf 'DESCRIBE rtsp://127.0.0.1:%s/main_ch RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n' "$RP" \
+    | timeout 6 nc -w 5 127.0.0.1 "$RP" 2>/dev/null | grep -q 'RTSP/1.0 200'
 } 2>/dev/null
 # Last-resort reboot: at most once per 30 min and never in the first 10 min after boot (that
 # also bounds it while the clock is wrong before NTP). $1 = reason, kept in the persistent log.
@@ -298,8 +299,10 @@ guarded_reboot() {
       gone=0
       RSS=`grep VmRSS /proc/$P/status 2>/dev/null | grep -o '[0-9]*'`
       FDS=`ls /proc/$P/fd 2>/dev/null | wc -l`
-      L554=`netstat -tln 2>/dev/null | grep -c ':554 '`
-      if rtsp_ok; then HLT=1; else HLT=0; fi
+      L554=`netstat -tln 2>/dev/null | grep -c '0.0.0.0:554 \|:::554 \|:554 '`
+      # healthy = engine answers DESCRIBE 200 AND something is listening on the public :554
+      # (native rtsp, or our auth front). Restarting anyka respawns both, so one path covers both.
+      if rtsp_ok && [ "$L554" -ge 1 ]; then HLT=1; else HLT=0; fi
       n=$((n + 1))
       # sample the trend every ~1 min to tmpfs (no flash wear), keep it bounded
       [ $((n % 3)) -eq 0 ] && echo "`date +%H:%M:%S` up=`cut -d. -f1 /proc/uptime` rss=${RSS} fds=${FDS} l554=${L554} ok=${HLT}" >> /tmp/rtsp_mon.log

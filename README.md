@@ -24,7 +24,9 @@ installation.
   the camera downloads the image and writes it only if its SHA-256 matches the one GitHub gave the browser. Settings
   can be saved to a file that another camera can load (without name, WiFi, address and passwords)
   update over WiFi
-- **RTSP** `rtsp://CAMERA_IP:554/main_ch`, 1080p H.264, 15 fps by day and 10 fps at night
+- **RTSP** `rtsp://NAME:PASSWORD@CAMERA_IP:554/main_ch`, 1080p H.264, 15 fps by day and 10 fps at night. The user
+  name is the camera name (or `root`), the password is the WebUI password. Use RTSP over TCP (VLC, ffmpeg, go2rtc
+  and Home Assistant do).
 - **Motion detection** with recording to the SD card, oldest clips are deleted when the card is full
 - **Two-way audio** from the WebUI, automatic IR night mode
 - **ONVIF** (discovery, stream and snapshot address), **mDNS** `<hostname>.local`
@@ -62,11 +64,12 @@ The images contain software of the camera manufacturer. It is meant only for own
 Use the camera only in a network you trust and never forward its ports to the internet.
 
 - The default login is `root` / `LSCActionCam`. Change it in the WebUI.
-- The same password protects two-way audio (8189), telnet (23) and FTP (21). The last two give full access to the
+- The same password protects RTSP (554), two-way audio (8189), telnet (23) and FTP (21). The last two give full access to the
   camera. Telnet can be switched off under *Services*.
 - Forgotten password: hold the button on the camera for 15 seconds. The login is then the default one again.
-- The live picture needs **no password**: RTSP, `/mjpeg`, `/live.mjpg` and `/snapshot.jpg` are open to everyone in the
-  network. So is ONVIF. Settings, recordings, talking and the shell need the password.
+- The live picture in the browser needs **no password**: `/mjpeg`, `/live.mjpg` and `/snapshot.jpg` are open to
+  everyone in the network. So is ONVIF discovery. RTSP, settings, recordings, talking and the shell need the password.
+  To open RTSP again without a password, write `0` into `/etc/config/rtsp_auth` and restart the camera.
 - Everything is unencrypted HTTP.
 
 ## Build it yourself

@@ -14,6 +14,9 @@
 #include <pthread.h>
 #include <signal.h>
 #include <errno.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <poll.h>
 #include "chime_g711a.h"   /* embedded ding-dong chime: chime_g711a[] (A-law) + chime_g711u[] (u-law), 8kHz mono */
 
 /* Addresses of functions inside anyka_ipc. build.sh looks every A(function) up in the symbol table of
@@ -474,6 +477,18 @@ static volatile int g_is_ipc;
    mode off we bind port 8090 to localhost: the RTSP socket (another port) is untouched, the
    command server still works for a local tool but is unreachable from the network. bind() goes
    through the PLT, so this preloaded wrapper sees it. */
+
+/* RTSP password gate. The native rtsp_demo has NO authentication (confirmed by RE: its message
+   parser has no Authorization accessor and no 401 path). So we add one: when enabled, this bind
+   wrapper moves the native RTSP listener to 127.0.0.1:RTSP_BACKEND (loopback only) and our own
+   rtsp_auth_thread owns :554, challenging DESCRIBE/SETUP with HTTP Basic (same master password
+   as the WebUI). Authed connections are spliced byte-for-byte to the backend, so RTSP-over-TCP
+   (interleaved RTP) works unchanged for VLC/ffmpeg/go2rtc/Home Assistant. UDP transport is not
+   proxied (backend would send RTP to loopback), so clients must use TCP transport. */
+#define RTSP_FRONT_PORT   554
+#define RTSP_BACKEND_PORT 8554
+static volatile int g_rtsp_auth_on = 0;   /* set at init from /etc/config/rtsp_auth (default on) */
+
 int bind(int fd, const struct sockaddr *addr, socklen_t len) {
     if (g_is_ipc && addr && len >= (socklen_t)sizeof(struct sockaddr_in) && addr->sa_family == AF_INET
         && ((const struct sockaddr_in *)addr)->sin_port == htons(8090)) {
@@ -481,6 +496,17 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len) {
         local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         static int logged;
         if (!logged) { logged = 1; log_hook("factory test server (port 8090): bound to localhost only"); }
+        return syscall(SYS_bind, fd, &local, sizeof(local));
+    }
+    /* RTSP: move the native server to loopback:RTSP_BACKEND_PORT so our auth front can own :554. */
+    if (g_is_ipc && g_rtsp_auth_on && addr && len >= (socklen_t)sizeof(struct sockaddr_in)
+        && addr->sa_family == AF_INET
+        && ((const struct sockaddr_in *)addr)->sin_port == htons(RTSP_FRONT_PORT)) {
+        struct sockaddr_in local = *(const struct sockaddr_in *)addr;
+        local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        local.sin_port = htons(RTSP_BACKEND_PORT);
+        static int logged;
+        if (!logged) { logged = 1; log_hook("RTSP: native server moved to 127.0.0.1:8554 (auth front owns :554)"); }
         return syscall(SYS_bind, fd, &local, sizeof(local));
     }
     return syscall(SYS_bind, fd, addr, len);
@@ -1332,6 +1358,130 @@ static void *talk_thread(void *arg) {
 }
 #endif /* TALK_AUDIO */
 
+/* ===================================================================== *
+ *  RTSP password front (HTTP Basic). Owns :554, splices to 127.0.0.1:8554.
+ * ===================================================================== */
+static int rtsp_b64val(int c){
+    if(c>='A'&&c<='Z')return c-'A';
+    if(c>='a'&&c<='z')return c-'a'+26;
+    if(c>='0'&&c<='9')return c-'0'+52;
+    if(c=='+')return 62; if(c=='/')return 63; return -1;
+}
+static void rtsp_b64decode(const char*in,int inlen,char*out,int cap){
+    int o=0,bits=0,acc=0;
+    for(int i=0;i<inlen;i++){ int v=rtsp_b64val((unsigned char)in[i]); if(v<0)continue;
+        acc=(acc<<6)|v; bits+=6; if(bits>=8){ bits-=8; if(o<cap-1) out[o++]=(char)((acc>>bits)&0xFF); } }
+    out[o]=0;
+}
+static void rtsp_master_pass(char*out,int cap){
+    strncpy(out,"LSCActionCam",cap-1); out[cap-1]=0;
+    FILE*f=fopen("/etc/config/master_pass","r");
+    if(f){ if(fgets(out,cap,f)) out[strcspn(out,"\r\n")]=0; fclose(f); }
+}
+static void rtsp_hostname(char*out,int cap){
+    out[0]=0;
+    FILE*f=fopen("/etc/config/hostname","r");
+    if(f){ if(fgets(out,cap,f)) out[strcspn(out,"\r\n")]=0; fclose(f); }
+    if(!out[0]) { if(gethostname(out,cap)!=0) out[0]=0; out[cap-1]=0; }
+}
+static int rtsp_streq_ci(const char*a,const char*b){
+    for(;*a&&*b;a++,b++){ int ca=*a,cb=*b; if(ca>='A'&&ca<='Z')ca+=32; if(cb>='A'&&cb<='Z')cb+=32; if(ca!=cb)return 0; }
+    return *a==0 && *b==0;
+}
+/* valid "Authorization: Basic <b64(user:pass)>": password = master password, and
+   username = "root" OR the camera hostname (both case-insensitive). */
+static int rtsp_req_authed(const char*req){
+    const char*h=strstr(req,"Authorization: Basic ");
+    if(!h) h=strstr(req,"authorization: basic ");
+    if(!h) return 0;
+    h+=21;
+    const char*e=h; while(*e && *e!='\r' && *e!='\n' && *e!=' ') e++;
+    char dec[160]={0};
+    rtsp_b64decode(h,(int)(e-h),dec,sizeof(dec));
+    char*p=strchr(dec,':'); if(!p) return 0; *p++=0;          /* dec=user, p=pass */
+    char valid[64]; rtsp_master_pass(valid,sizeof(valid));
+    if(!valid[0] || strcmp(p,valid)!=0) return 0;
+    char host[64]; rtsp_hostname(host,sizeof(host));
+    return rtsp_streq_ci(dec,"root") || (host[0] && rtsp_streq_ci(dec,host));
+}
+static void rtsp_get_cseq(const char*req,char*out,int cap){
+    out[0]='0'; out[1]=0;
+    const char*h=strstr(req,"CSeq:"); if(!h) h=strstr(req,"Cseq:"); if(!h) h=strstr(req,"cseq:");
+    if(!h) return; h+=5; while(*h==' ')h++;
+    int i=0; while(*h && *h!='\r' && *h!='\n' && i<cap-1) out[i++]=*h++; out[i]=0;
+}
+static int rtsp_write_all(int fd,const char*b,int n){ int o=0; while(o<n){ int w=write(fd,b+o,n-o); if(w<=0)return -1; o+=w; } return 0; }
+
+/* One client: connect to the loopback backend, gate the control channel until Basic auth
+   succeeds (challenging DESCRIBE/SETUP/PLAY/... with 401), then splice raw both ways. */
+static void rtsp_proxy_conn(int cfd){
+    int bfd=socket(AF_INET,SOCK_STREAM,0); if(bfd<0) return;
+    struct sockaddr_in b; memset(&b,0,sizeof(b));
+    b.sin_family=AF_INET; b.sin_port=htons(RTSP_BACKEND_PORT); b.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    if(connect(bfd,(struct sockaddr*)&b,sizeof(b))<0){ close(bfd); return; }
+    int authed=0, cdone=0;   /* cdone: client half-closed its write side; keep relaying backend->client */
+    char acc[8192]; int accn=0; char buf[16384];
+    for(;;){
+        struct pollfd pf[2];
+        pf[0].fd=bfd; pf[0].events=POLLIN; pf[0].revents=0;
+        pf[1].fd=cdone?-1:cfd; pf[1].events=POLLIN; pf[1].revents=0;
+        if(poll(pf,2,-1)<=0) break;
+        if(pf[0].revents & (POLLIN|POLLHUP|POLLERR)){ int n=read(bfd,buf,sizeof(buf)); if(n<=0) break; if(rtsp_write_all(cfd,buf,n)<0) break; }
+        if(!cdone && (pf[1].revents & (POLLIN|POLLHUP|POLLERR))){
+            int n=read(cfd,buf,sizeof(buf));
+            if(n<=0){ cdone=1; shutdown(bfd,SHUT_WR); continue; }   /* client done sending; drain backend */
+            if(authed){ if(rtsp_write_all(bfd,buf,n)<0) break; continue; }
+            if(accn+n > (int)sizeof(acc)-1) break;                 /* oversized pre-auth -> drop */
+            memcpy(acc+accn,buf,n); accn+=n; acc[accn]=0;
+            for(;;){
+                char*end=strstr(acc,"\r\n\r\n"); if(!end) break;
+                int rlen=(int)(end-acc)+4;
+                char req[2048]; int cp=rlen<(int)sizeof(req)?rlen:(int)sizeof(req)-1; memcpy(req,acc,cp); req[cp]=0;
+                if(rtsp_req_authed(req)){
+                    authed=1; log_hook("RTSP: client authenticated");
+                    if(rtsp_write_all(bfd,acc,accn)<0){ authed=-1; }
+                    accn=0; break;
+                } else if(strncmp(req,"OPTIONS",7)==0 || strncmp(req,"TEARDOWN",8)==0){
+                    if(rtsp_write_all(bfd,acc,rlen)<0){ accn=0; break; }
+                    memmove(acc,acc+rlen,accn-rlen); accn-=rlen; acc[accn]=0; continue;
+                } else {
+                    char cseq[32]; rtsp_get_cseq(req,cseq,sizeof(cseq));
+                    char resp[256]; int rn=snprintf(resp,sizeof(resp),
+                        "RTSP/1.0 401 Unauthorized\r\nCSeq: %s\r\nWWW-Authenticate: Basic realm=\"LSC-IndoorCam\"\r\n\r\n",cseq);
+                    rtsp_write_all(cfd,resp,rn);
+                    memmove(acc,acc+rlen,accn-rlen); accn-=rlen; acc[accn]=0; continue;
+                }
+            }
+            if(authed<0) break;
+        }
+    }
+    close(bfd);
+}
+static void *rtsp_conn_thread(void*p){ int cfd=(int)(intptr_t)p; rtsp_proxy_conn(cfd); close(cfd); return NULL; }
+
+static void *rtsp_auth_thread(void *arg){
+    (void)arg;
+    signal(SIGPIPE,SIG_IGN);
+    int sfd=socket(AF_INET,SOCK_STREAM,0); if(sfd<0) return NULL;
+    int one=1; setsockopt(sfd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one));
+    struct sockaddr_in a; memset(&a,0,sizeof(a));
+    a.sin_family=AF_INET; a.sin_port=htons(RTSP_FRONT_PORT); a.sin_addr.s_addr=INADDR_ANY;
+    int ok=0;
+    for(int i=0;i<60;i++){ if(syscall(SYS_bind,sfd,(struct sockaddr*)&a,sizeof(a))==0){ ok=1; break; } sleep(1); }
+    if(!ok){ close(sfd); log_hook("RTSP: auth front bind :554 failed"); return NULL; }
+    listen(sfd,4);
+    log_hook("RTSP: password front listening on :554 (Basic auth -> 127.0.0.1:8554)");
+    for(;;){
+        int cfd=accept(sfd,NULL,NULL); if(cfd<0) continue;
+        pthread_t t; pthread_attr_t at; pthread_attr_init(&at);
+        pthread_attr_setstacksize(&at,128*1024);
+        if(pthread_create(&t,&at,rtsp_conn_thread,(void*)(intptr_t)cfd)==0) pthread_detach(t);
+        else close(cfd);
+        pthread_attr_destroy(&at);
+    }
+    return NULL;
+}
+
 __attribute__((constructor))
 void init_snap_hook(void) {
     char comm[64] = {0};
@@ -1342,6 +1492,10 @@ void init_snap_hook(void) {
     }
     if (strstr(comm, "anyka_ipc")) {
         g_is_ipc = 1;
+        /* RTSP password gate: on by default; /etc/config/rtsp_auth starting with '0' disables it.
+           Set BEFORE the native server binds :554 so the bind() wrapper can redirect it. */
+        g_rtsp_auth_on = 1;
+        { FILE *f = fopen("/etc/config/rtsp_auth", "r"); if (f) { int c = fgetc(f); if (c == '0') g_rtsp_auth_on = 0; fclose(f); } }
         install_gpio_hook();
         install_alarm_hook();
         install_venc_guard();
@@ -1374,5 +1528,10 @@ void init_snap_hook(void) {
         pthread_create(&tid9, NULL, talk_thread, NULL);
         pthread_detach(tid9);
 #endif
+        if (g_rtsp_auth_on) {
+            pthread_t tidr;
+            pthread_create(&tidr, NULL, rtsp_auth_thread, NULL);
+            pthread_detach(tidr);
+        }
     }
 }
