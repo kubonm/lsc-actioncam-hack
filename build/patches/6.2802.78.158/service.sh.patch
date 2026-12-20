@@ -29,8 +29,8 @@
 -		rm /etc/config/shadow
 +	#start ftp server, dir=root r/w, -t 600s(timeout)
 +
-+	tcpsvd 0 21 ftpd -w / -t 1800 &
-+	telnetd &
++	# FTP and telnet are started by /usr/local/services.sh, only when switched on in the WebUI
++	# (cam.conf TELNET_ENABLE / FTP_ENABLE, both off by default)
 +
 +	if test ! -f "/etc/config/shadow" ; then
 +		cp /usr/local/shadow /etc/config/shadow -f

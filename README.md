@@ -30,8 +30,12 @@ installation.
 - **Motion detection** with recording to the SD card, oldest clips are deleted when the card is full
 - **Two-way audio** from the WebUI, automatic IR night mode
 - **ONVIF** (discovery, stream and snapshot address), **mDNS** `<hostname>.local`
-- **Home Assistant** over MQTT: the camera adds itself with motion, recording, night vision, light, chime and restart
+- **Home Assistant** over MQTT: the camera adds itself with motion, recording, night vision, light, chime, restart
+  and why it last restarted
 - **Self-healing:** restarts the stream when the vendor encoder stops, restores WiFi, sets the clock over NTP
+- **Health record:** the WebUI shows why the camera last restarted (WebUI, button, Home Assistant, update,
+  watchdog, or a power cut). Once a day it writes one line about uptime, restarts, memory, WiFi and the SD card to
+  `/etc/config/health.log` (last 30) and `health.log` on the SD card
 - The Tuya cloud hosts are blocked in `/etc/hosts`
 
 ## Supported cameras
@@ -65,7 +69,8 @@ Use the camera only in a network you trust and never forward its ports to the in
 
 - The default login is `root` / `LSCActionCam`. Change it in the WebUI.
 - The same password protects RTSP (554), two-way audio (8189), telnet (23) and FTP (21). The last two give full access to the
-  camera. Telnet can be switched off under *Services*.
+  camera, so both are off by default: switch them on under *Services* when you need them. Holding the button for
+  7 seconds turns telnet on until the next restart.
 - Forgotten password: hold the button on the camera for 15 seconds. The login is then the default one again.
 - The live picture in the browser needs **no password**: `/mjpeg`, `/live.mjpg` and `/snapshot.jpg` are open to
   everyone in the network. So is ONVIF discovery. RTSP, settings, recordings, talking and the shell need the password.

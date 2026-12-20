@@ -16,6 +16,45 @@ HOSTNAME=""; TIMEZONE=""; WIFI_SSID=""; WIFI_PASS=""; STATIC_IP=""; DNS_FALLBACK
 # Master password default (only non-config hardcoded value)
 [ -f /etc/config/master_pass ] || printf 'LSCActionCam' > /etc/config/master_pass
 
+# Restart counter and reason. Every reboot path of ours writes its reason to .reboot_why
+# first (WebUI, button, Home Assistant, firmware update, watchdogs below). No reason means
+# the power was cut or the hardware watchdog reset the camera. Shown in the WebUI and MQTT.
+BOOTS=`cat /etc/config/boot_count 2>/dev/null`
+case "$BOOTS" in ''|*[!0-9]*) BOOTS=0;; esac
+BOOTS=$((BOOTS + 1)); echo "$BOOTS" > /etc/config/boot_count
+WHY=`head -c 160 /etc/config/.reboot_why 2>/dev/null`; rm -f /etc/config/.reboot_why
+[ -n "$WHY" ] || WHY="power cut or watchdog"
+echo "$WHY" > /tmp/last_reboot
+
+# Health record: 10 min after boot and then once a day, one line about how the camera is
+# doing. /etc/config/health.log keeps the last 30 (flash, one write a day), the SD card
+# keeps up to 2000 in health.log. Counters are since this boot.
+health_line() {
+  U=`cut -d. -f1 /proc/uptime`
+  MEM=`awk '/^MemAvailable:/{print $2}' /proc/meminfo`
+  DBM=`awk '/wlan0:/{gsub(/\./,"",$4); print $4}' /proc/net/wireless 2>/dev/null`
+  RR=`grep -c 'restart anyka' /tmp/rtsp_heal.log 2>/dev/null`
+  AS=`grep -c 'tuya_ipc_notify_alarm hook installed' /tmp/snap_hook.log 2>/dev/null`
+  RS=`grep -c 'soft restart' /tmp/rec_daemon.log 2>/dev/null`
+  if grep -q ' /mnt ' /proc/mounts; then
+    SD="`df -m /mnt 2>/dev/null | awk 'NR==2{print $4}'`MB free"
+    grep ' /mnt ' /proc/mounts | grep -q ' ro[, ]' && SD="read-only"
+  else SD="none"; fi
+  echo "`date '+%Y-%m-%d %H:%M'` up=$((U / 86400))d$((U % 86400 / 3600))h boot=$BOOTS last_restart=\"$WHY\" rtsp_restarts=${RR:-0} anyka_starts=${AS:-0} rec_restarts=${RS:-0} mem_avail=${MEM:-?}kB wifi=${DBM:-?}dBm sd=$SD fw=`cat /usr/local/fw_version 2>/dev/null`"
+}
+(
+  sleep 600
+  while true; do
+    L=`health_line`
+    { tail -29 /etc/config/health.log 2>/dev/null; echo "$L"; } > /etc/config/health.new && mv /etc/config/health.new /etc/config/health.log
+    if grep ' /mnt ' /proc/mounts | grep -q ' rw[, ]'; then
+      echo "$L" >> /mnt/health.log
+      [ "`wc -l < /mnt/health.log`" -gt 2000 ] && { tail -1500 /mnt/health.log > /mnt/health.new && mv /mnt/health.new /mnt/health.log; }
+    fi
+    sleep 86400
+  done
+) &
+
 # Hostname: seed from cam.conf ONCE, then /etc/config/hostname (webui-editable) wins.
 if [ ! -f /etc/config/.hostname_seeded ] && [ -n "$HOSTNAME" ]; then
   echo "$HOSTNAME" > /etc/config/hostname
@@ -109,7 +148,7 @@ sync_shadow() {
     echo "nobody:*:10933:0:99999:7:::"; } > $S.new && mv $S.new $S
 }
 sync_shadow
-pgrep -f 'telnetd -p 23' >/dev/null || /usr/sbin/telnetd -p 23 &
+# telnet/FTP: started by services.sh only when switched on (TELNET_ENABLE / FTP_ENABLE)
 
 # Speaker amplifier GPIO 69
 echo 69 > /sys/class/gpio/export 2>/dev/null
@@ -166,7 +205,7 @@ echo 1 > /sys/class/gpio/gpio69/value 2>/dev/null
       if [ "$bad" -ge 60 ]; then
         NOW=`date +%s`; LAST=`cat /etc/config/.net_reboot_at 2>/dev/null`; [ -z "$LAST" ] && LAST=0
         if [ $((NOW - LAST)) -ge 21600 ]; then
-          echo "$NOW" > /etc/config/.net_reboot_at; sync; reboot
+          echo "$NOW" > /etc/config/.net_reboot_at; echo "no network for 30 min" > /etc/config/.reboot_why; sync; reboot
         fi
         bad=30
       fi
@@ -274,7 +313,7 @@ guarded_reboot() {
   [ $((NOW - LAST)) -ge 1800 ] || [ "$NOW" -lt "$LAST" ] || return 1
   { echo "=== `date` $1 -> REBOOT ==="; dmesg | tail -15; } >> /etc/config/rtsp_crash.log 2>/dev/null
   echo "`date +%H:%M:%S` $1 -> REBOOT" >> /tmp/rtsp_heal.log
-  echo "$NOW" > /etc/config/.rtsp_reboot_at 2>/dev/null; sync; reboot
+  echo "$NOW" > /etc/config/.rtsp_reboot_at 2>/dev/null; echo "stream watchdog: $1" | head -c 160 > /etc/config/.reboot_why; sync; reboot
 }
 (
   sleep 90

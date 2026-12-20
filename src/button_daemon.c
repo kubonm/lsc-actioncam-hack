@@ -52,7 +52,7 @@ int main(void) {
                        Without master_pass the login is the default one again. */
                     system("rm -f /etc/config/_ak39_factory.ini /etc/config/shadow /etc/config/master_pass; sync");
                     flash_led(10, 80);
-                    system("sleep 1; reboot &");
+                    system("echo 'button held 15 s, password reset' > /etc/config/.reboot_why; sync; sleep 1; reboot &");
                 } else if (duration >= 7) {
                     /* Emergency Telnet Enable */
                     printf("[button_daemon] Action: Enable Telnet (>= 7s)\n");

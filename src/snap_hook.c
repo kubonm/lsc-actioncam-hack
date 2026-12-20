@@ -404,6 +404,47 @@ static void install_venc_guard(void) {
     log_hook("venc guard: encoder self-stop disabled");
 }
 
+/* The vendor factory mode (it gives us RTSP, see the port 8090 note) also starts telnet whenever
+   anyka starts: ht_factory_test_enter hands "killall -9 telnetd" and then "telnetd" to
+   SystemCall_msg, which has the vendor cmdserver run them. Telnet is switched by services.sh
+   (TELNET_ENABLE, off by default), so those two SystemCall_msg calls become "mov r0, #0".
+   Found by content, not by fixed offsets: a "ldr rX,[pc,#x]; add rX,pc,rX" that points at exactly
+   one of the two commands, then the next bl to SystemCall_msg within 24 instructions. Anything
+   unexpected is left alone and logged. */
+static uint32_t arm_bl_target(uint32_t at, uint32_t w) {
+    int32_t off = (int32_t)(w << 8) >> 6;                    /* imm24, sign-extended, * 4 */
+    return at + 8 + off;
+}
+static void install_telnet_guard(void) {
+    uint32_t fn = A(ht_factory_test_enter), sc = A(SystemCall_msg);
+    long pagesize = sysconf(_SC_PAGESIZE);
+    if (pagesize <= 0) pagesize = 4096;
+    int done = 0;
+    for (uint32_t a = fn; a < fn + 0x800 && done < 2; a += 4) {
+        uint32_t ldr = *(volatile uint32_t *)(uintptr_t)a, add = *(volatile uint32_t *)(uintptr_t)(a + 4);
+        if ((ldr & 0xffff0000) != 0xe59f0000) continue;      /* ldr rX, [pc, #+imm] */
+        uint32_t rd = (ldr >> 12) & 15;
+        if (add != (0xe08f0000 | (rd << 12) | rd)) continue; /* add rX, pc, rX */
+        uint32_t lit = *(volatile uint32_t *)(uintptr_t)(a + 8 + (ldr & 0xfff));
+        uint32_t str = lit + a + 12;
+        if (str < 0x80000 || str > 0x800000) continue;
+        const char *cmd = (const char *)(uintptr_t)str;
+        if (strncmp(cmd, "killall -9 telnetd", 19) != 0 && strncmp(cmd, "telnetd", 8) != 0) continue;
+        for (uint32_t b = a + 8; b < a + 8 + 24 * 4; b += 4) {
+            uint32_t w = *(volatile uint32_t *)(uintptr_t)b;
+            if ((w & 0xff000000) != 0xeb000000 || arm_bl_target(b, w) != sc) continue;
+            void *page = (void *)((uintptr_t)b & ~(pagesize - 1));
+            if (mprotect(page, pagesize, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) { log_hook("telnet guard: mprotect failed"); return; }
+            *(volatile uint32_t *)(uintptr_t)b = 0xe3a00000;  /* mov r0, #0 */
+            __builtin___clear_cache((char *)(uintptr_t)b, (char *)(uintptr_t)(b + 4));
+            done++;
+            break;
+        }
+    }
+    log_hook(done == 2 ? "telnet guard: vendor telnetd start disabled"
+                       : "telnet guard: unexpected code, NOT (fully) patched");
+}
+
 /* Vendor bug, fixed in 6.2802.78.158: ht_video_codec_snap_picture opens a JPEG encoder in the
    kernel for every single snapshot and closes it again. We take one every 1.2 s. The encoder driver
    hangs now and then (seen after 10 to 52 hours), once caught right after such an opening: the JPEG
@@ -1500,6 +1541,7 @@ void init_snap_hook(void) {
         install_alarm_hook();
         install_venc_guard();
         install_jpeg_keep();
+        install_telnet_guard();
 
         pthread_t tid1, tid3, tid4, tid5;
         pthread_create(&tid1, NULL, snap_thread, NULL);

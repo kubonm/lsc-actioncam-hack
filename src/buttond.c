@@ -1,6 +1,6 @@
 /* Factory button handler: reads gpiokeys input events and runs shell actions.
  * Short press (< 3s) -> /etc/config/btn_short.sh
- * Long  press (>=3s) -> /etc/config/btn_long.sh
+ * Long  press (3-6s) -> /etc/config/btn_long.sh  (7s and 15s: button_daemon)
  * Falls back to built-in actions if the scripts are absent.
  * Usage: buttond [/dev/input/eventN]  (default /dev/input/event0)
  */
@@ -35,8 +35,10 @@ int main(int argc, char **argv) {
         } else if (ev.value == 0 && press_ts) {   /* key up */
             long held = (long)(time(NULL) - press_ts);
             press_ts = 0;
-            if (held >= 3) {
-                run("/etc/config/btn_long.sh", "snapcmd PING; sync; sleep 1; reboot");
+            if (held >= 7) {
+                /* 7 s (telnet until restart) and 15 s (password reset) belong to button_daemon */
+            } else if (held >= 3) {
+                run("/etc/config/btn_long.sh", "echo 'button held 3 s' > /etc/config/.reboot_why; snapcmd PING; sync; sleep 1; reboot");
             } else {
                 run("/etc/config/btn_short.sh", "snapcmd PING");
             }

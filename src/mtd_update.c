@@ -148,6 +148,9 @@ static int take_over(void) {
 
 /* Return to the caller (camweb must send its answer) while a child feeds the watchdog.
    seconds >= 0: reboot after that. seconds < 0: feed forever, never reboot. */
+/* Why the camera restarts: autorun.sh reads this at the next boot (WebUI, Home Assistant, log). */
+static void why(const char *w) { FILE *f = fopen("/etc/config/.reboot_why", "w"); if (f) { fputs(w, f); fclose(f); } }
+
 static void leave(int code, int seconds) {
     fflush(stdout); fflush(stderr);
     free(img);                                               /* the child must not copy 5 MB */
@@ -240,6 +243,7 @@ int main(int argc, char **argv) {
         signal(SIGHUP, SIG_IGN); signal(SIGINT, SIG_IGN); signal(SIGTERM, SIG_IGN); signal(SIGPIPE, SIG_IGN);
         if (take_over() != 0) {
             printf("NOT STARTED: nothing was written, rebooting with the old firmware\n");
+            why("firmware update did not start, old firmware kept");
             leave(12, 5);
         }
         if (hold) feed_for(hold);
@@ -253,13 +257,13 @@ int main(int argc, char **argv) {
     }
     if (n == 0) {
         printf("\nVERIFY OK: %ld bytes byte-for-byte, %d of %ld blocks rewritten.\n", size, written, (size + es - 1) / es);
-        if (app && do_reboot) leave(0, 6);
+        if (app && do_reboot) { why("firmware update"); leave(0, 6); }
         if (app) leave(0, -1);
         return 0;
     }
     if (dry) {
         printf("\nDRY RUN: %d blocks differ, nothing was written\n", n);
-        if (app) leave(0, 6);
+        if (app) { why("firmware update test run"); leave(0, 6); }
         return 0;
     }
     printf("\nINCOMPLETE: the flash does not match the image. Do NOT power off or reboot, repeat the update.\n");

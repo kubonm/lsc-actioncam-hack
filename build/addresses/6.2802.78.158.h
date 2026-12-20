@@ -4,6 +4,7 @@
 #define ADDR_IPC_APP_set_sd_record_mode 0x00108cac
 #define ADDR_IPC_APP_set_sd_record_onoff 0x00108b34
 #define ADDR_IPC_APP_set_wdr_onoff 0x001077d8
+#define ADDR_SystemCall_msg 0x000a6484
 #define ADDR_ak_venc_close 0x001daa54
 #define ADDR_ak_venc_open 0x001d9dcc
 #define ADDR_ak_venc_open_ex 0x001d9200
@@ -16,6 +17,7 @@
 #define ADDR_ht_audio_codec_stop_decode 0x000b20e0
 #define ADDR_ht_audio_codec_talk_close 0x000b2e6c
 #define ADDR_ht_audio_codec_talk_open 0x000b2de0
+#define ADDR_ht_factory_test_enter 0x000cd740
 #define ADDR_ht_gpio_write 0x000a358c
 #define ADDR_ht_media_service_set_talk 0x000b3c80
 #define ADDR_ht_msg_service_th 0x000cf738

@@ -504,6 +504,11 @@ static void handle_status(int fd) {
     }
     char ssid_j[140], host_j[140];
     json_esc(ssid, ssid_j, sizeof(ssid_j)); json_esc(hostname, host_j, sizeof(host_j));
+    /* restart counter and reason, written by autorun.sh at boot */
+    int boot_count = 0; char why[160] = "", why_j[340];
+    FILE *bf = fopen("/etc/config/boot_count", "r"); if (bf) { if (fscanf(bf, "%d", &boot_count) != 1) boot_count = 0; fclose(bf); }
+    bf = fopen("/tmp/last_reboot", "r"); if (bf) { if (fgets(why, sizeof(why), bf)) why[strcspn(why, "\r\n")] = 0; fclose(bf); }
+    json_esc(why, why_j, sizeof(why_j));
     char json[2048];
     snprintf(json, sizeof(json),
              "{"
@@ -522,7 +527,8 @@ static void handle_status(int fd) {
              "\"record\":{\"enabled\":%s,\"active\":%s},"
              "\"motion\":{\"detected\":%s},"
              "\"privacy\":%s,"
-             "\"services\":{\"telnet\":%s,\"rtsp_clients\":%d}"
+             "\"services\":{\"telnet\":%s,\"rtsp_clients\":%d},"
+             "\"boot_count\":%d,\"last_reboot\":\"%s\""
              "}",
              fwver, host_j, timestr, up_secs, up_str, load1,
              load1, load5, load15, (int)(load1 * 25.0 > 100.0 ? 100.0 : load1 * 25.0),
@@ -534,7 +540,7 @@ static void handle_status(int fd) {
              rec_on ? "true" : "false", rec_active ? "true" : "false",
              motion_detected ? "true" : "false",
              g_privacy_mode ? "true" : "false",
-             telnet_running ? "true" : "false", rtsp_clients);
+             telnet_running ? "true" : "false", rtsp_clients, boot_count, why_j);
 
     send_response(fd, 200, "OK", "application/json", json);
 }
@@ -962,7 +968,7 @@ static void handle_api_password(int fd, const char *body) {
    cam.conf is read by a shell (autorun.sh, services.sh), so every value is written in single
    quotes. Lines we do not know, comments included, are kept. */
 #define CAM_CONF "/etc/config/cam.conf"
-static const char *const CONF_KEYS[] = { "STATIC_IP", "MDNS_ENABLE", "ONVIF_ENABLE", "TELNET_ENABLE", "MQTT_BROKER",
+static const char *const CONF_KEYS[] = { "STATIC_IP", "MDNS_ENABLE", "ONVIF_ENABLE", "TELNET_ENABLE", "FTP_ENABLE", "MQTT_BROKER",
     "MQTT_PORT", "MQTT_TOPIC", "MQTT_USER", "MQTT_PASS", "MQTT_HA", "BTN_SHORT", "BTN_LONG", NULL };
 
 static void sh_unquote(const char *in, char *out, int max) {
@@ -1016,7 +1022,7 @@ static int conf_valid(const char *k, const char *v) {
 static void write_button(const char *path, const char *action) {
     const char *cmd = "exit 0";
     if (!strcmp(action, "chime")) cmd = "snapcmd PING";
-    else if (!strcmp(action, "reboot")) cmd = "snapcmd PING; sync; sleep 1; reboot";
+    else if (!strcmp(action, "reboot")) cmd = "echo 'button held 3 s' > /etc/config/.reboot_why; snapcmd PING; sync; sleep 1; reboot";
     else if (!strcmp(action, "snapshot")) cmd = "[ -f /tmp/sd_ready ] && cp /tmp/snapshot.jpg /mnt/DCIM/btn_$(date +%Y%m%d_%H%M%S).jpg && snapcmd PING";
     FILE *f = fopen(path, "w");
     if (!f) return;
@@ -1588,7 +1594,7 @@ static void handle_client(int client_fd) {
             if (lk >= 0) close(lk);
             send_response(client_fd, 200, "OK", "application/json", "{\"status\":\"ok\",\"message\":\"Rebooting camera...\"}");
             close(client_fd);
-            system("sleep 1; reboot &");
+            system("echo 'restart from the WebUI' > /etc/config/.reboot_why; sync; sleep 1; reboot &");
             exit(0);
         } else {
             send_response(client_fd, 404, "Not Found", "application/json", "{\"error\":\"Unknown API endpoint\"}");

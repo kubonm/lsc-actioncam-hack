@@ -234,6 +234,7 @@ footer svg{width:16px;height:16px;fill:currentColor}
         <div class="fact"><dt>Memory</dt><dd id="fRam">…</dd><small id="fLoad">&nbsp;</small></div>
         <div class="fact"><dt>Viewers</dt><dd id="fView">…</dd><small>over RTSP</small></div>
         <div class="fact"><dt>Running for</dt><dd id="fUp">…</dd><small id="fVer">&nbsp;</small></div>
+        <div class="fact"><dt>Last restart</dt><dd id="fWhy">…</dd><small id="fBoot">&nbsp;</small></div>
       </dl>
     </div>
 
@@ -300,7 +301,8 @@ footer svg{width:16px;height:16px;fill:currentColor}
         <h2>In the network</h2>
         <div class="row"><div><b>ONVIF</b><small>Recorders and apps find the camera</small></div><label class="sw"><input type="checkbox" data-conf="ONVIF_ENABLE" aria-label="ONVIF"><i></i></label></div>
         <div class="row"><div><b>Name in the network</b><small id="mdnsName">mDNS</small></div><label class="sw"><input type="checkbox" data-conf="MDNS_ENABLE" aria-label="Name in the network"><i></i></label></div>
-        <div class="row"><div><b>Telnet</b><small>Port 23, needs the password</small></div><label class="sw"><input type="checkbox" data-conf="TELNET_ENABLE" aria-label="Telnet"><i></i></label></div>
+        <div class="row"><div><b>Telnet</b><small>Port 23, full access, unencrypted. Holding the button 7 s turns it on until the next restart</small></div><label class="sw"><input type="checkbox" data-conf="TELNET_ENABLE" aria-label="Telnet"><i></i></label></div>
+        <div class="row"><div><b>FTP</b><small>Port 21, all files, unencrypted</small></div><label class="sw"><input type="checkbox" data-conf="FTP_ENABLE" aria-label="FTP"><i></i></label></div>
         <h2>MQTT, Home Assistant</h2>
         <form class="form" id="mqttForm">
           <div class="two" style="grid-template-columns:1fr 92px"><label>Server<input type="text" id="mHost" placeholder="192.168.1.10" autocapitalize="off" spellcheck="false"></label><label>Port<input type="number" id="mPort" min="1" max="65535"></label></div>
@@ -312,7 +314,7 @@ footer svg{width:16px;height:16px;fill:currentColor}
         </form>
         <h2>Button on the camera</h2>
         <div class="row"><div><b>Short press</b></div><select data-conf="BTN_SHORT" aria-label="Short press"><option value="chime">Chime</option><option value="snapshot">Picture to the SD card</option><option value="none">Nothing</option></select></div>
-        <div class="row"><div><b>Hold 3 seconds</b><small>15 seconds always resets the password</small></div><select data-conf="BTN_LONG" aria-label="Hold 3 seconds"><option value="reboot">Restart</option><option value="chime">Chime</option><option value="none">Nothing</option></select></div>
+        <div class="row"><div><b>Hold 3 seconds</b><small>3 to 6 seconds. 7 seconds turns telnet on until the next restart, 15 seconds resets the password</small></div><select data-conf="BTN_LONG" aria-label="Hold 3 seconds"><option value="reboot">Restart</option><option value="chime">Chime</option><option value="none">Nothing</option></select></div>
       </div>
 
       <div class="pane" id="p-system" role="tabpanel" hidden>
@@ -485,7 +487,7 @@ async function status(){
   $('sSd').textContent=ok?gb(sd.used_mb)+' used, '+gb(sd.free_mb)+' free':ro?'Read-only after a card error: nothing is recorded. Restart the camera, or erase the card':sd.detected?'Not readable':'No card in the camera';$('bFormat').disabled=!sd.detected;
   $('fRam').textContent=s.ram.usage_pct+' % used';$('fLoad').textContent='load '+s.load.toFixed(1);
   $('fView').textContent=s.services.rtsp_clients;
-  $('fUp').textContent=ago(s.uptime_sec);$('fVer').textContent='firmware '+s.fw_version+(fwNew&&fwNew!==s.fw_version?', '+fwNew+' is out':'');$('sVer').textContent='Version '+s.fw_version;checkFw(s.fw_version);
+  $('fUp').textContent=ago(s.uptime_sec);if(s.last_reboot!=null){$('fWhy').textContent=s.last_reboot.split(':')[0]||'unknown';$('fWhy').title=s.last_reboot;$('fBoot').textContent='boot #'+s.boot_count;}$('fVer').textContent='firmware '+s.fw_version+(fwNew&&fwNew!==s.fw_version?', '+fwNew+' is out':'');$('sVer').textContent='Version '+s.fw_version;checkFw(s.fw_version);
   $('rtsp').textContent='rtsp://'+(s.hostname||'root')+':PASSWORD@'+(s.wifi.ip||location.hostname)+':554/main_ch';
   $('ipNow').textContent='Now '+(s.wifi.ip||'none');
   $('tMotion').hidden=!s.motion.detected;
@@ -598,7 +600,7 @@ onSubmit('wifiForm',async()=>{
 /* ---------- services ---------- */
 async function loadConfig(){
   try{const c=await api('/api/config');
-    all('[data-conf]').forEach(e=>{const k=e.dataset.conf,v=c[k];if(e.type==='checkbox')e.checked=k==='ONVIF_ENABLE'?v==='1':v!=='0';else e.value=v||(k==='BTN_LONG'?'reboot':'chime');});
+    all('[data-conf]').forEach(e=>{const k=e.dataset.conf,v=c[k];if(e.type==='checkbox')e.checked=OFF_DEFAULT.includes(k)?v==='1':v!=='0';else e.value=v||(k==='BTN_LONG'?'reboot':'chime');});
     $('mHost').value=c.MQTT_BROKER;$('mPort').value=c.MQTT_PORT||1883;$('mHa').checked=c.MQTT_HA!=='0';$('mTopic').value=!c.MQTT_BROKER&&(!c.MQTT_TOPIC||c.MQTT_TOPIC==='lsccam')&&st?st.hostname.toLowerCase():c.MQTT_TOPIC||'lsccam';$('mUser').value=c.MQTT_USER;$('mPass').value='';$('mPass').placeholder=c.MQTT_PASS_SET?'saved, unchanged':'';
     const m=$('mState');m.textContent=c.MQTT_BROKER?(c.mqtt_running?'Running':'Not running'):'Off';m.className='state '+(c.MQTT_BROKER?(c.mqtt_running?'ok':'bad'):'');
     hint();$('mdnsName').textContent=(st&&st.hostname?st.hostname.toLowerCase()+'.local, ':'')+'mDNS';
@@ -623,7 +625,7 @@ $('bReboot').onclick=async()=>{if(await ask('Restart the camera?','The picture i
 $('bNtp').onclick=busy($('bNtp'),async()=>{await api('/api/ntp',{});await sleep(3000);await status();toast('Clock set');});
 $('bFormat').onclick=busy($('bFormat'),async()=>{if(!await ask('Erase the SD card?','All clips and pictures on it will be lost.','Erase',true))return;toast('Erasing…');await api('/api/sd/format',{},120000);toast('The card is empty');clips=[];status();});
 onSubmit('passForm',async()=>{const p=$('pass').value;if(p.length<6)throw new Error('At least 6 characters');await api('/api/password',{password:p});$('pass').value='';await ask('Password changed','The browser will now ask for the new one. The user is root.',null);location.reload();});
-$('bLogs').onclick=busy($('bLogs'),async()=>{const o=$('logs');if(!o.hidden){o.hidden=true;$('bLogs').textContent='Show';return;}o.textContent=await sh("echo '== recorder'; tail -15 /tmp/rec_daemon.log; echo; echo '== RTSP'; tail -5 /tmp/rtsp_mon.log; echo; echo '== system'; tail -25 /var/log/messages");o.hidden=false;$('bLogs').textContent='Hide';});
+$('bLogs').onclick=busy($('bLogs'),async()=>{const o=$('logs');if(!o.hidden){o.hidden=true;$('bLogs').textContent='Show';return;}o.textContent=await sh("echo '== health (one line a day)'; tail -7 /etc/config/health.log 2>/dev/null; echo; echo '== recorder'; tail -15 /tmp/rec_daemon.log; echo; echo '== RTSP'; tail -5 /tmp/rtsp_mon.log; echo; echo '== system'; tail -25 /var/log/messages");o.hidden=false;$('bLogs').textContent='Hide';});
 onSubmit('shForm',async()=>{const c=$('cmd').value.trim(),o=$('shOut');if(!c)return;o.hidden=false;o.textContent='$ '+c+'\n…';try{o.textContent='$ '+c+'\n'+(await sh(c,60000));}catch(e){o.textContent='$ '+c+'\n'+e.message;}});
 
 let uploading=false;
@@ -683,10 +685,11 @@ async function ghUpdate(v,sha){
 /* Settings file: only what is the same for every camera. Never the name, WiFi, address,
    passwords or the MQTT topic (each camera needs its own). */
 const IMG_KEYS=['brightness','contrast','sharpness','flip','mirror','wdr','osd_time','frequency','state_led','speaker_vol','md_switch','md_sensitivity','vision_mode','ir_mode'];
-const CONF_KEYS=['MDNS_ENABLE','ONVIF_ENABLE','TELNET_ENABLE','BTN_SHORT','BTN_LONG','MQTT_BROKER','MQTT_PORT','MQTT_USER','MQTT_HA'];
+const OFF_DEFAULT=['ONVIF_ENABLE','TELNET_ENABLE','FTP_ENABLE'];
+const CONF_KEYS=['MDNS_ENABLE','ONVIF_ENABLE','TELNET_ENABLE','FTP_ENABLE','BTN_SHORT','BTN_LONG','MQTT_BROKER','MQTT_PORT','MQTT_USER','MQTT_HA'];
 /* an empty value means the default; write down what it means, as the switches above show it */
 const confVal=(k,v)=>{v=v==null?'':String(v);
-  if(k==='ONVIF_ENABLE')return v==='1'?'1':'0';
+  if(OFF_DEFAULT.includes(k))return v==='1'?'1':'0';
   if(/_ENABLE$|^MQTT_HA$/.test(k))return v==='0'?'0':'1';
   if(k==='BTN_SHORT')return v||'chime';if(k==='BTN_LONG')return v||'reboot';if(k==='MQTT_PORT')return v||'1883';
   return v;};

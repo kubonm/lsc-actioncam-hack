@@ -197,6 +197,7 @@ static void hook(const char *cmd) {
 }
 
 static void restart_camera(void) {
+    FILE *w = fopen(ROOT "/etc/config/.reboot_why", "w"); if (w) { fputs("restart from Home Assistant", w); fclose(w); }
     sync();
     if (fork() == 0) { execl(ROOT "/sbin/reboot", "reboot", (char *)NULL); _exit(1); }
 }
@@ -226,6 +227,7 @@ static const struct { const char *comp, *obj, *name, *extra; } HA[] = {
     { "button", "chime", "Chime", "\"cmd_t\":\"%s/chime/set\",\"ic\":\"mdi:bell\"" },
     { "button", "restart", "Restart", "\"cmd_t\":\"%s/restart/set\",\"dev_cla\":\"restart\",\"ent_cat\":\"config\"" },
     { "sensor", "wifi", "WiFi signal", "\"stat_t\":\"%s/wifi\",\"dev_cla\":\"signal_strength\",\"unit_of_meas\":\"dBm\",\"stat_cla\":\"measurement\",\"ent_cat\":\"diagnostic\"" },
+    { "sensor", "last_restart", "Last restart", "\"stat_t\":\"%s/last_restart\",\"ent_cat\":\"diagnostic\",\"ic\":\"mdi:restart-alert\"" },
     { "sensor", "sd_free", "SD card free", "\"stat_t\":\"%s/sd_free\",\"dev_cla\":\"data_size\",\"unit_of_meas\":\"MB\",\"ent_cat\":\"diagnostic\"" },
 };
 
@@ -257,6 +259,13 @@ static int state(int force) {
     char v[24]; int x; time_t now = time(NULL);
     if ((x = motion_now()) != motion || force) { motion = x; if (pub("motion", x ? "ON" : "OFF")) return -1; }
     if ((x = recording_on()) != rec || force) { rec = x; if (pub("recording", x ? "ON" : "OFF")) return -1; }
+    if (force) {                                  /* why and how often the camera restarted: changes only at boot */
+        char w[160] = "", r[200]; int b = 0; FILE *f;
+        if ((f = fopen(ROOT "/tmp/last_reboot", "r"))) { if (fgets(w, sizeof(w), f)) w[strcspn(w, "\r\n")] = 0; fclose(f); }
+        if ((f = fopen(ROOT "/etc/config/boot_count", "r"))) { if (fscanf(f, "%d", &b) != 1) b = 0; fclose(f); }
+        snprintf(r, sizeof(r), "%s (boot %d)", *w ? w : "unknown", b);
+        if (pub("last_restart", r)) return -1;
+    }
     if (force || now - slow >= 5 || now < slow) {
         slow = now;
         if ((x = ini_int("state_led_switch", 1) != 0) != light || force) { light = x; if (pub("light", x ? "ON" : "OFF")) return -1; }

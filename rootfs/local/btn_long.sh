@@ -1,2 +1,2 @@
 #!/bin/sh
-snapcmd PING; sync; sleep 1; reboot
+echo 'button held 3 s' > /etc/config/.reboot_why; snapcmd PING; sync; sleep 1; reboot
