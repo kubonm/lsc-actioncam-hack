@@ -17,6 +17,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include "chime_g711a.h"   /* embedded ding-dong chime: chime_g711a[] (A-law) + chime_g711u[] (u-law), 8kHz mono */
 
 /* Addresses of functions inside anyka_ipc. build.sh looks every A(function) up in the symbol table of
@@ -1467,6 +1468,134 @@ static void rtsp_get_cseq(const char*req,char*out,int cap){
 }
 static int rtsp_write_all(int fd,const char*b,int n){ int o=0; while(o<n){ int w=write(fd,b+o,n-o); if(w<=0)return -1; o+=w; } return 0; }
 
+/* Live, not late. The vendor RTSP server never drops a frame: when a viewer (or the WiFi) cannot
+   keep up for a moment, every frame waits and the picture stays seconds behind until the backlog is
+   slowly worked off (measured: a viewer at half the stream rate was 39 s behind after 45 s). So the
+   front always reads the vendor server at full speed and, when more than RTSP_LAG_MS of picture is
+   still waiting to go out to this viewer, drops RTP packets up to the next keyframe (and asks the
+   encoder for one). The viewer sees a short freeze and then live picture, as with any NVR camera.
+   The waiting time is measured, not guessed from bytes (the stream is 7 kB/s on a still scene and
+   190 kB/s with motion): every video frame sent is noted with its byte position and RTP time, the
+   unsent bytes in the socket (TIOCOUTQ) point at the oldest frame still waiting. RTSP replies and
+   RTCP always pass. */
+#define RTSP_LAG_MS    2000          /* start skipping (a short WiFi stall drains by itself) */
+#define RTSP_LIVE_MS   500           /* resume at a keyframe once the queue is this short */
+#define RTSP_RELAY_CAP (256 * 1024)
+#define RTSP_RING      128
+struct rtsp_relay {
+    unsigned char *b; int n, drop, vpt, h265; unsigned long dropped;
+    unsigned long long sent;                 /* bytes written to the viewer socket */
+    uint32_t newts, lastts; int have, rh, cnt; /* newest video RTP time read; last frame noted; ring fill */
+    struct { unsigned long long at; uint32_t ts; } ring[RTSP_RING];
+};
+static int rtsp_outq(int fd){ int q = 0; if (ioctl(fd, TIOCOUTQ, &q) < 0) return 0; return q; }
+/* milliseconds of picture still waiting in the socket to this viewer */
+static int rtsp_queue_ms(const struct rtsp_relay *r, int cfd){
+    if (!r->have) return 0;
+    long long q = rtsp_outq(cfd);
+    if (q <= 0) return 0;
+    unsigned long long pos = r->sent > (unsigned long long)q ? r->sent - q : 0;   /* oldest unsent byte */
+    for (int k = 0; k < r->cnt; k++) {                  /* newest frame first */
+        int i = (r->rh - 1 - k + RTSP_RING) % RTSP_RING;
+        if (r->ring[i].at <= pos) return (int)((uint32_t)(r->newts - r->ring[i].ts) / 90);
+    }
+    if (r->cnt < RTSP_RING) {                /* queue starts before the first frame (the RTSP replies) */
+        int i = (r->rh - r->cnt + RTSP_RING) % RTSP_RING;
+        return (int)((uint32_t)(r->newts - r->ring[i].ts) / 90);
+    }
+    return 60000;                            /* older than the whole ring: far behind */
+}
+static int rtsp_is_keyframe(const struct rtsp_relay *r, const unsigned char *p, int len){
+    if (len < 13 || (p[0] >> 6) != 2 || (p[1] & 0x7f) != r->vpt) return 0;
+    int off = 12 + 4 * (p[0] & 0x0f);
+    if (p[0] & 0x10) { if (len < off + 4) return 0; off += 4 + 4 * ((p[off + 2] << 8) | p[off + 3]); }
+    if (len < off + 3) return 0;
+    const unsigned char *q = p + off;
+    if (r->h265) {
+        int t = (q[0] >> 1) & 0x3f;
+        if (t == 32 || t == 33 || t == 19 || t == 20) return 1;
+        if (t == 49 && (q[2] & 0x80)) { int f = q[2] & 0x3f; return f == 19 || f == 20 || f == 32 || f == 33; }
+        return 0;
+    }
+    int t = q[0] & 0x1f;
+    if (t == 5 || t == 7) return 1;
+    if (t == 28 && (q[1] & 0x80)) { int f = q[1] & 0x1f; return f == 5 || f == 7; }
+    if (t == 24 && len >= off + 4) { int f = q[3] & 0x1f; return f == 5 || f == 7; }
+    return 0;
+}
+static int rtsp_find(const unsigned char *m, int len, const char *pat){
+    int pl = strlen(pat);
+    for (int i = 0; i + pl <= len; i++) if (!memcmp(m + i, pat, pl)) return i;
+    return -1;
+}
+static void rtsp_sniff_sdp(struct rtsp_relay *r, const unsigned char *m, int len){
+    for (int i = 0; i + 14 < len; i++) {
+        if (memcmp(m + i, "a=rtpmap:", 9)) continue;
+        int pt = atoi((const char *)m + i + 9), j = i + 9;
+        while (j < len && m[j] != ' ' && m[j] != '\r') j++;
+        if (j + 5 > len || m[j] != ' ') continue;
+        if (!memcmp(m + j + 1, "H264", 4)) { r->vpt = pt; r->h265 = 0; }
+        else if (!memcmp(m + j + 1, "H265", 4)) { r->vpt = pt; r->h265 = 1; }
+    }
+}
+/* send every complete unit in r->b to the viewer: '$'-framed RTP/RTCP or an RTSP message */
+static int rtsp_relay_flush(struct rtsp_relay *r, int cfd){
+    static int logs;
+    int pos = 0;
+    while (pos < r->n) {
+        unsigned char *u = r->b + pos; int left = r->n - pos, ulen;
+        if (u[0] == '$') {
+            if (left < 4) break;
+            ulen = 4 + ((u[2] << 8) | u[3]);
+            if (left < ulen) break;
+            int send_it = 1, video = 0; uint32_t ts = 0;
+            if (!(u[1] & 1) && ulen >= 16 && (u[5] & 0x7f) == r->vpt) {
+                video = 1; ts = ((uint32_t)u[8] << 24) | (u[9] << 16) | (u[10] << 8) | u[11];
+                r->newts = ts;                                   /* newest picture the camera made */
+            }
+            if (!(u[1] & 1)) {                                   /* RTP; RTCP (odd channel) always goes */
+                int ms = rtsp_queue_ms(r, cfd);
+                if (r->drop) {
+                    if (video && ms < RTSP_LIVE_MS && rtsp_is_keyframe(r, u + 4, ulen - 4)) {
+                        r->drop = 0;
+                        if (logs < 40) { char m[96]; logs++; snprintf(m, sizeof(m), "RTSP: viewer live again, %lu kB skipped", r->dropped / 1024); log_hook(m); }
+                    } else send_it = 0;
+                } else if (ms > RTSP_LAG_MS) {
+                    r->drop = 1; send_it = 0; r->dropped = 0;
+                    ((request_idr_fn)A(ht_video_codec_request_idr))(0);
+                    if (logs < 40) { char m[96]; logs++; snprintf(m, sizeof(m), "RTSP: viewer %d ms behind, skipping to the next keyframe", ms); log_hook(m); }
+                }
+            }
+            if (send_it) {
+                if (video && (!r->have || ts != r->lastts)) {   /* first packet of a frame: note where it starts */
+                    r->ring[r->rh].at = r->sent; r->ring[r->rh].ts = ts;
+                    r->rh = (r->rh + 1) % RTSP_RING; r->lastts = ts; r->have = 1;
+                    if (r->cnt < RTSP_RING) r->cnt++;
+                }
+                if (rtsp_write_all(cfd, (char *)u, ulen) < 0) return -1;
+                r->sent += ulen;
+            } else r->dropped += ulen;
+        } else {
+            int h = rtsp_find(u, left, "\r\n\r\n");
+            if (h < 0) {
+                if (left > 16384) { if (rtsp_write_all(cfd, (char *)u, left) < 0) return -1; r->sent += left; pos += left; }
+                break;                                           /* wait for the rest of the header */
+            }
+            int cl = 0, c = rtsp_find(u, h, "Content-Length:");
+            if (c >= 0) cl = atoi((const char *)u + c + 15);
+            if (cl < 0 || cl > 65536) cl = 0;
+            ulen = h + 4 + cl;
+            if (left < ulen) break;
+            rtsp_sniff_sdp(r, u, ulen);
+            if (rtsp_write_all(cfd, (char *)u, ulen) < 0) return -1;
+            r->sent += ulen;
+        }
+        pos += ulen;
+    }
+    if (pos) { memmove(r->b, r->b + pos, r->n - pos); r->n -= pos; }
+    return 0;
+}
+
 /* One client: connect to the loopback backend, gate the control channel until Basic auth
    succeeds (challenging DESCRIBE/SETUP/PLAY/... with 401), then splice raw both ways. */
 static void rtsp_proxy_conn(int cfd){
@@ -1474,6 +1603,9 @@ static void rtsp_proxy_conn(int cfd){
     struct sockaddr_in b; memset(&b,0,sizeof(b));
     b.sin_family=AF_INET; b.sin_port=htons(RTSP_BACKEND_PORT); b.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     if(connect(bfd,(struct sockaddr*)&b,sizeof(b))<0){ close(bfd); return; }
+    struct rtsp_relay R; memset(&R,0,sizeof(R)); R.vpt=96;
+    R.b=malloc(RTSP_RELAY_CAP); if(!R.b){ close(bfd); return; }
+    { int sb=192*1024; setsockopt(cfd,SOL_SOCKET,SO_SNDBUF,&sb,sizeof(sb)); }   /* room above RTSP_LAG_HIGH */
     int authed=0, cdone=0;   /* cdone: client half-closed its write side; keep relaying backend->client */
     char acc[8192]; int accn=0; char buf[16384];
     for(;;){
@@ -1481,7 +1613,11 @@ static void rtsp_proxy_conn(int cfd){
         pf[0].fd=bfd; pf[0].events=POLLIN; pf[0].revents=0;
         pf[1].fd=cdone?-1:cfd; pf[1].events=POLLIN; pf[1].revents=0;
         if(poll(pf,2,-1)<=0) break;
-        if(pf[0].revents & (POLLIN|POLLHUP|POLLERR)){ int n=read(bfd,buf,sizeof(buf)); if(n<=0) break; if(rtsp_write_all(cfd,buf,n)<0) break; }
+        if(pf[0].revents & (POLLIN|POLLHUP|POLLERR)){
+            if(R.n>=RTSP_RELAY_CAP){ if(rtsp_write_all(cfd,(char*)R.b,R.n)<0) break; R.sent+=R.n; R.n=0; }  /* unparsable: pass raw */
+            int n=read(bfd,R.b+R.n,RTSP_RELAY_CAP-R.n); if(n<=0) break; R.n+=n;
+            if(rtsp_relay_flush(&R,cfd)<0) break;
+        }
         if(!cdone && (pf[1].revents & (POLLIN|POLLHUP|POLLERR))){
             int n=read(cfd,buf,sizeof(buf));
             if(n<=0){ cdone=1; shutdown(bfd,SHUT_WR); continue; }   /* client done sending; drain backend */
@@ -1510,6 +1646,7 @@ static void rtsp_proxy_conn(int cfd){
             if(authed<0) break;
         }
     }
+    free(R.b);
     close(bfd);
 }
 static void *rtsp_conn_thread(void*p){ int cfd=(int)(intptr_t)p; rtsp_proxy_conn(cfd); close(cfd); return NULL; }
