@@ -318,6 +318,23 @@ guarded_reboot() {
   echo "`date +%H:%M:%S` $1 -> REBOOT" >> /tmp/rtsp_heal.log
   echo "$NOW" > /etc/config/.rtsp_reboot_at 2>/dev/null; echo "stream watchdog: $1" | head -c 160 > /etc/config/.reboot_why; sync; reboot
 }
+# The still picture can hang while RTSP goes on (cam4 2026-12-22, right after a start): the thread that
+# takes it waits in the vendor's encoder driver forever (D state). No /snapshot.jpg, no motion
+# detection, and killing anyka_ipc does not free such a thread. An old picture alone is no proof, so
+# both must hold at every check for 3 min: the file does not change AND the same thread is in D state.
+# Compares the file's time only with itself, so setting the clock does no harm. $1 = pid of anyka_ipc
+hung=0; STUCK=; SNAP_AT=
+snap_check() {
+  S=`stat -c %Y /tmp/snapshot.jpg 2>/dev/null`; K=
+  D=`cat /proc/$1/task/*/stat 2>/dev/null | sed -n 's/^\([0-9]*\) (.*) D .*/\1/p'`; D=`echo $D`
+  if [ "$S" = "$SNAP_AT" ] && [ -n "$STUCK" ]; then
+    for t in $STUCK; do case " $D " in *" $t "*) K="$K $t";; esac; done
+    hung=$((hung + 1))
+  else K=$D; hung=0; fi
+  SNAP_AT=$S; STUCK=$K; [ -n "$K" ] || hung=0
+  [ "$hung" -eq 9 ] && echo "`date +%H:%M:%S` still picture stopped, thread$K stuck in the driver" >> /tmp/rtsp_heal.log
+  [ "$hung" -ge 9 ] && guarded_reboot "still picture stopped, thread$K stuck in the driver"
+}
 (
   sleep 90
   miss=0; n=0; cool=60; good=0; gone=0
@@ -339,6 +356,7 @@ guarded_reboot() {
       fi
     else
       gone=0
+      snap_check "$P"
       RSS=`grep VmRSS /proc/$P/status 2>/dev/null | grep -o '[0-9]*'`
       FDS=`ls /proc/$P/fd 2>/dev/null | wc -l`
       L554=`netstat -tln 2>/dev/null | grep -c '0.0.0.0:554 \|:::554 \|:554 '`

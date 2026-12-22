@@ -418,7 +418,9 @@ tabs.forEach((b,i)=>{b.onclick=()=>show(b.dataset.p,true);b.onkeydown=e=>{const 
 const img=$('live');let live=false,loading=false,liveT;
 function still(){
   if(live||loading||document.hidden)return;loading=true;
-  const n=new Image();n.onload=()=>{if(!live)img.src=n.src;loading=false;};n.onerror=()=>{loading=false;};
+  const n=new Image(),done=()=>{clearTimeout(t);n.onload=n.onerror=null;loading=false;};
+  const t=setTimeout(()=>{done();n.src='';},15000);          /* a request can hang forever when the camera restarts */
+  n.onload=()=>{done();if(!live)img.src=n.src;};n.onerror=done;
   n.src='/snapshot.jpg?t='+Date.now();
 }
 function setLive(on){

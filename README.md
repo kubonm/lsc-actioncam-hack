@@ -124,7 +124,8 @@ A firmware version is the short hash of the commit it was built from.
   on 6.2802.78.158, which the ready-made image uses, ran 95 hours without it. If it happens, the camera notices it
   within a minute and restarts the stream.
 - Rarely, seen once so far, the still picture stops after a start: `/snapshot.jpg` answers 503 and motion detection does
-  not work, while RTSP goes on. A driver of the manufacturer waits forever. Restart the camera.
+  not work, while RTSP goes on. A driver of the manufacturer waits forever. The camera notices it and restarts itself,
+  not before 10 minutes after a start and at most once in 30 minutes.
 - RTSP offers one stream only, there is no low-resolution one.
 - The first installation was last done on a factory-new camera with a ready image on the card. Building the firmware
   on the camera itself (what the released zip does) has not been repeated on a factory-new one yet.
