@@ -253,6 +253,7 @@ footer svg{width:16px;height:16px;fill:currentColor}
         <div class="row"><div><b>Brightness</b></div><div class="inline"><input type="range" min="0" max="100" data-set="brightness" aria-label="Brightness"><output></output></div></div>
         <div class="row"><div><b>Contrast</b></div><div class="inline"><input type="range" min="0" max="100" data-set="contrast" aria-label="Contrast"><output></output></div></div>
         <div class="row"><div><b>Sharpness</b></div><div class="inline"><input type="range" min="0" max="100" data-set="sharpness" aria-label="Sharpness"><output></output></div></div>
+        <div class="row"><div><b>Picture quality</b><small id="vqText">&nbsp;</small><small id="vqRec"></small></div><select id="vq" disabled aria-label="Picture quality"><option value="smooth">Smooth</option><option value="balanced">Balanced</option><option value="detail">Detailed</option></select></div>
         <div class="row"><div><b>Flip top to bottom</b><small>With the next one for a camera that hangs upside down</small></div><label class="sw"><input type="checkbox" data-set="flip" aria-label="Flip top to bottom"><i></i></label></div>
         <div class="row"><div><b>Mirror left to right</b></div><label class="sw"><input type="checkbox" data-set="mirror" aria-label="Mirror left to right"><i></i></label></div>
         <div class="row"><div><b>Wide dynamic range</b><small>For scenes with bright and dark areas</small></div><label class="sw"><input type="checkbox" data-set="wdr" aria-label="Wide dynamic range"><i></i></label></div>
@@ -402,7 +403,7 @@ theme(curTheme);
 $('theme').onclick=()=>{curTheme=THEMES[(THEMES.indexOf(curTheme)+1)%3];try{localStorage.setItem('theme',curTheme);}catch(e){}toast(theme(curTheme));};
 
 /* ---------- sections ---------- */
-const tabs=all('nav button'),LOAD={camera:loadSettings,motion:()=>{loadSettings();loadEvents();},clips:loadClips,network:loadNetwork,services:loadConfig,system:()=>{}};
+const tabs=all('nav button'),LOAD={camera:()=>{loadSettings();loadConfig();},motion:()=>{loadSettings();loadEvents();},clips:loadClips,network:loadNetwork,services:loadConfig,system:()=>{}};
 function show(p,user){
   if(!LOAD[p])p='camera';
   tabs.forEach(b=>b.setAttribute('aria-selected',b.dataset.p===p));
@@ -490,6 +491,7 @@ async function status(){
   $('fUp').textContent=ago(s.uptime_sec);if(s.last_reboot!=null){$('fWhy').textContent=s.last_reboot.split(':')[0]||'unknown';$('fWhy').title=s.last_reboot;$('fBoot').textContent='boot #'+s.boot_count;}$('fVer').textContent='firmware '+s.fw_version+(fwNew&&fwNew!==s.fw_version?', '+fwNew+' is out':'');$('sVer').textContent='Version '+s.fw_version;checkFw(s.fw_version);
   $('rtsp').textContent='rtsp://'+(s.hostname||'root')+':PASSWORD@'+(s.wifi.ip||location.hostname)+':554/main_ch';
   $('ipNow').textContent='Now '+(s.wifi.ip||'none');
+  if(!$('vq').disabled)vqShow();
   $('tMotion').hidden=!s.motion.detected;
   const r=s.record;
   if(r){$('tRec').hidden=!r.active;if(!$('recOn').disabled)$('recOn').checked=r.enabled;
@@ -601,11 +603,27 @@ onSubmit('wifiForm',async()=>{
 async function loadConfig(){
   try{const c=await api('/api/config');
     all('[data-conf]').forEach(e=>{const k=e.dataset.conf,v=c[k];if(e.type==='checkbox')e.checked=OFF_DEFAULT.includes(k)?v==='1':v!=='0';else e.value=v||(k==='BTN_LONG'?'reboot':'chime');});
+    vqSaved=VQ[c.VIDEO_QUALITY]?c.VIDEO_QUALITY:'balanced';$('vq').value=vqSaved;$('vq').disabled=false;vqShow();
     $('mHost').value=c.MQTT_BROKER;$('mPort').value=c.MQTT_PORT||1883;$('mHa').checked=c.MQTT_HA!=='0';$('mTopic').value=!c.MQTT_BROKER&&(!c.MQTT_TOPIC||c.MQTT_TOPIC==='lsccam')&&st?st.hostname.toLowerCase():c.MQTT_TOPIC||'lsccam';$('mUser').value=c.MQTT_USER;$('mPass').value='';$('mPass').placeholder=c.MQTT_PASS_SET?'saved, unchanged':'';
     const m=$('mState');m.textContent=c.MQTT_BROKER?(c.mqtt_running?'Running':'Not running'):'Off';m.className='state '+(c.MQTT_BROKER?(c.mqtt_running?'ok':'bad'):'');
     hint();$('mdnsName').textContent=(st&&st.hostname?st.hostname.toLowerCase()+'.local, ':'')+'mDNS';
   }catch(e){fail(e);}
 }
+/* Picture quality. Advice from measurements: at -50 dBm "balanced" brought no more late frames than
+   "smooth", at -57 dBm in a dark room it did. "Detailed" is never recommended, only offered. */
+const VQ={smooth:'Less detail, but steadier. For weaker WiFi and for dark rooms',balanced:'More detail. For a strong WiFi signal',detail:'Most detail and up to twice the data. Only close to the router, the picture can stutter'};
+let vqSaved='balanced';
+function vqShow(){
+  $('vqText').textContent=VQ[$('vq').value]||'';
+  if(!st||!st.wifi||!(st.wifi.signal_dbm<0))return;
+  const q=st.wifi.signal_dbm,r=q>=-55?'balanced':'smooth';
+  $('vqRec').textContent='Recommended here: '+(r==='smooth'?'Smooth':'Balanced')+', WiFi signal '+q+' dBm';
+}
+$('vq').onchange=async()=>{
+  const v=$('vq').value;vqShow();
+  if(!await ask('Change the picture quality?','The picture stops for all viewers, usually for 10 to 20 seconds, and then comes back by itself.','Change')){$('vq').value=vqSaved;vqShow();return;}
+  try{await save('/api/config',{VIDEO_QUALITY:v});vqSaved=v;toast('Saved, the picture comes back in a moment');}catch(x){fail(x);$('vq').value=vqSaved;vqShow();}
+};
 const hint=()=>$('mHint').textContent='Motion: '+($('mTopic').value||'lsccam')+'/motion (ON, OFF). State: '+($('mTopic').value||'lsccam')+'/status. Leave the server empty to switch MQTT off.';
 $('mTopic').oninput=hint;
 all('[data-conf]').forEach(e=>e.onchange=async()=>{try{await save('/api/config',{[e.dataset.conf]:val(e)});toast('Saved');}catch(x){fail(x);loadConfig();}});

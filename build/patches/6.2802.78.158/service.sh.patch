@@ -7,19 +7,22 @@
 +[ -z "$TZ" ] && export TZ="CET-1CEST,M3.5.0,M10.5.0/3"
  ### BEGIN INIT INFO
  # File:				service.sh	
-@@ -34,4 +37,5 @@
+@@ -34,6 +37,8 @@
  	echo "start service......"
  	#cmd_serverd
 +	echo 69 > /sys/class/gpio/export 2>/dev/null; echo out > /sys/class/gpio/gpio69/direction 2>/dev/null; echo 1 > /sys/class/gpio/gpio69/value 2>/dev/null
  	cmdserver &
  	
-@@ -51,4 +55,5 @@
+ 	echo "cp hw setting file"
+ 	cp -rf /usr/local/_ht_hw_settings.ini /etc/config/_ht_hw_settings.ini
++	sh /usr/local/video_quality.sh	# picture quality from cam.conf
+@@ -51,4 +56,5 @@
  	msgserver &
  	sleep 1
 +	export LD_PRELOAD=/usr/lib/libsnap_hook.so
  	/usr/bin/watchdog &
  }
-@@ -92,15 +97,31 @@
+@@ -92,15 +98,31 @@
  	AV_TUNING_FILE=_ht_av_tuning.conf
  	GET_LOG_FILE=_ht_get_log.conf
 -	# 1.临时先挂载一下 TF 卡先
@@ -57,7 +60,7 @@
 +
  	if test -f "/tmp/${FACTORY_MODE_FILE}" ;then
  		echo "Load Factory File."
-@@ -111,20 +132,20 @@
+@@ -111,20 +133,20 @@
  	fi
  	# 3.拷贝AP模式标识文件。
 -	dd if="/mnt/${AP_MODE_FILE}" of="/tmp/${AP_MODE_FILE}" bs=1024 count=1
@@ -90,7 +93,7 @@
 +
  	sh /usr/sbin/ethernet.sh 
  
-@@ -149,4 +170,70 @@
+@@ -149,4 +171,70 @@
  	sh /tmp/drop_caches.sh &
  	echo 0 > /tmp/camera_start_times
 +

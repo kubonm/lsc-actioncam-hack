@@ -354,6 +354,8 @@ guarded_reboot() {
       else
         good=0
         miss=$((miss + 1))
+        # restarted on purpose for a new picture quality: do not count this round
+        [ -f /tmp/.quality_restart ] && { rm -f /tmp/.quality_restart; miss=0; }
         if [ "$miss" -ge 2 ]; then
           # crash OR wedge: save context to a PERSISTENT log (one write per event) so we can
           # see the mechanism (crash = not listening; wedge = listening but no DESCRIBE 200;

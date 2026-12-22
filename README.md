@@ -27,6 +27,8 @@ installation.
 - **RTSP** `rtsp://NAME:PASSWORD@CAMERA_IP:554/main_ch`, 1080p H.264, 15 fps by day and 10 fps at night. The user
   name is the camera name (or `root`), the password is the WebUI password. Use RTSP over TCP (VLC, ffmpeg, go2rtc
   and Home Assistant do).
+- **Picture quality** for each camera: Smooth, Balanced (default) or Detailed. The WebUI recommends one for the
+  camera's WiFi signal; the stream stops for 10 to 20 seconds when you change it
 - **Motion detection** with recording to the SD card, oldest clips are deleted when the card is full
 - **Two-way audio** from the WebUI, automatic IR night mode
 - **ONVIF** (discovery, stream and snapshot address), **mDNS** `<hostname>.local`
