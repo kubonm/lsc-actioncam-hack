@@ -1,10 +1,15 @@
 --- a/local/_ht_hw_settings.ini
 +++ b/local/_ht_hw_settings.ini
-@@ -20,5 +20,5 @@
+@@ -16,9 +16,9 @@
+ fps = 15
+-goplen = 30
++goplen = 60
+ target_kbps = 1536
+ max_kbps    = 1536
  ;[0,3]:0 CBR, 1 VBR, 2 AVBR
  br_mode     = 2
 -minqp       = 28
-+minqp       = 36
++minqp       = 32
  maxqp       = 43
  initqp      = 99
 @@ -115,7 +115,8 @@
