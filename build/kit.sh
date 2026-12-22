@@ -66,4 +66,8 @@ cp "$ROOT"/rootfs/share/*.mp3 "$K/usr/share/"
 cp -r "$ROOT/build/patches" "$K/patches"
 cp "$ROOT/build/assemble.sh" "$ROOT/build/pack.sh" "$K/"
 echo "$VER" > "$K/usr/local/fw_version"
+# Time of the commit, so that the WebUI can tell whether a release is older or newer. In a source
+# archive git has filled it in (.gitattributes), in a clone ask git. 0 = unknown.
+CT=$(cat "$ROOT/build/COMMIT_TIME"); case $CT in ''|*[!0-9]*) CT=$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null || echo 0);; esac
+echo "$CT" > "$K/usr/local/fw_time"
 for s in "$K"/usr/local/*.sh "$K/assemble.sh" "$K/pack.sh"; do sh -n "$s" || die "syntax error in $s"; done

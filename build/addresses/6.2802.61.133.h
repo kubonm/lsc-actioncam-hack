@@ -6,8 +6,10 @@
 #define ADDR_IPC_APP_set_wdr_onoff 0x001028ec
 #define ADDR_SystemCall_msg 0x000a5de8
 #define ADDR_ak_venc_close 0x001d6294
+#define ADDR_ak_venc_get_attr 0x001d43b4
 #define ADDR_ak_venc_open 0x001d560c
 #define ADDR_ak_venc_open_ex 0x001d4a40
+#define ADDR_ak_venc_set_qp 0x001d31c8
 #define ADDR_ak_vpss_get_cur_lumi 0x00122d44
 #define ADDR_ht_audio_codec_init 0x000b04a8
 #define ADDR_ht_audio_codec_play_talk_data 0x000b2788

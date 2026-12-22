@@ -493,6 +493,14 @@ static void handle_status(int fd) {
     { FILE *vf = fopen("/usr/local/fw_version", "r");
       if (!vf) vf = fopen("/etc/config/fw_version", "r");
       if (vf) { if (fgets(fwver, sizeof(fwver), vf)) { char *nl = strchr(fwver, '\n'); if (nl) *nl = 0; } fclose(vf); } }
+    /* time of the commit this firmware was built from: tells older from newer releases */
+    long fwtime = 0;
+    f = fopen("/usr/local/fw_time", "r");
+    if (f) { if (fscanf(f, "%ld", &fwtime) != 1) fwtime = 0; fclose(f); }
+    /* picture quality right now, written by snap_hook.c */
+    char vq_mode[8] = ""; int vq_qp = 0, vq_late = -1, vq_viewers = 0;
+    f = fopen("/tmp/video_quality", "r");
+    if (f) { if (fscanf(f, "%7[a-z] %d %d %d", vq_mode, &vq_qp, &vq_late, &vq_viewers) != 4) vq_qp = 0; fclose(f); }
     /* Motion recording: switched on? Is a clip being written right now? */
     int rec_on = 0, rec_active = 0;
     f = fopen("/etc/config/rec_on", "r");
@@ -515,7 +523,7 @@ static void handle_status(int fd) {
              "{"
              "\"project\":\"LCS-IndoorCam-Hack\","
              "\"author\":\"Kubo Rosypal (https://kjubounmedia.com) & AI\","
-             "\"fw_version\":\"%s\","
+             "\"fw_version\":\"%s\",\"fw_time\":%ld,"
              "\"hostname\":\"%s\","
              "\"datetime\":\"%s\","
              "\"uptime_sec\":%ld,"
@@ -527,11 +535,12 @@ static void handle_status(int fd) {
              "\"sdcard\":{\"detected\":%s,\"mounted\":%s,\"readonly\":%s,\"total_mb\":%ld,\"used_mb\":%ld,\"free_mb\":%ld},"
              "\"record\":{\"enabled\":%s,\"active\":%s},"
              "\"motion\":{\"detected\":%s},"
+             "\"video\":{\"mode\":\"%s\",\"minqp\":%d,\"late_pct\":%d},"
              "\"privacy\":%s,"
              "\"services\":{\"telnet\":%s,\"rtsp_clients\":%d},"
              "\"boot_count\":%d,\"last_reboot\":\"%s\""
              "}",
-             fwver, host_j, timestr, up_secs, up_str, load1,
+             fwver, fwtime, host_j, timestr, up_secs, up_str, load1,
              load1, load5, load15, (int)(load1 * 25.0 > 100.0 ? 100.0 : load1 * 25.0),
              mem_total, mem_used, mem_free, mem_avail, mem_pct,
              ssid_j, signal_dbm, wifi_ip, wifi_mac,
@@ -540,6 +549,7 @@ static void handle_status(int fd) {
              sd_total_mb, sd_used_mb, sd_free_mb,
              rec_on ? "true" : "false", rec_active ? "true" : "false",
              motion_detected ? "true" : "false",
+             vq_mode, vq_qp, vq_late,
              g_privacy_mode ? "true" : "false",
              telnet_running ? "true" : "false", rtsp_clients, boot_count, why_j);
 
@@ -1016,7 +1026,7 @@ static int conf_valid(const char *k, const char *v) {
     if (!strcmp(k, "MQTT_TOPIC")) return *v && !strpbrk(v, "#+ \"\\") && strlen(v) < 100;
     if (!strcmp(k, "BTN_SHORT")) return !strcmp(v, "chime") || !strcmp(v, "snapshot") || !strcmp(v, "none");
     if (!strcmp(k, "BTN_LONG")) return !strcmp(v, "reboot") || !strcmp(v, "chime") || !strcmp(v, "none");
-    if (!strcmp(k, "VIDEO_QUALITY")) return !strcmp(v, "smooth") || !strcmp(v, "balanced") || !strcmp(v, "detail");
+    if (!strcmp(k, "VIDEO_QUALITY")) return !strcmp(v, "auto") || !strcmp(v, "smooth") || !strcmp(v, "balanced") || !strcmp(v, "detail");
     return strlen(v) < 128;
 }
 
@@ -1051,7 +1061,7 @@ static void handle_api_get_config(int fd) {
 }
 
 static void handle_api_post_config(int fd, const char *body) {
-    char val[16][256]; int set[16] = {0}, count = 0, services = 0, quality = 0;
+    char val[16][256]; int set[16] = {0}, count = 0, services = 0;
     for (int i = 0; CONF_KEYS[i]; i++) {
         if (!form_field(body, CONF_KEYS[i], val[i], sizeof(val[i]))) continue;
         if (!conf_valid(CONF_KEYS[i], val[i])) {
@@ -1061,7 +1071,6 @@ static void handle_api_post_config(int fd, const char *body) {
         }
         set[i] = 1; count++;
         if (!strstr("STATIC_IP BTN_SHORT BTN_LONG VIDEO_QUALITY", CONF_KEYS[i])) services = 1;
-        if (!strcmp(CONF_KEYS[i], "VIDEO_QUALITY")) quality = 1;
     }
     if (!count) { send_response(fd, 400, "Bad Request", "application/json", "{\"error\":\"Nothing to save\"}"); return; }
 
@@ -1098,7 +1107,6 @@ static void handle_api_post_config(int fd, const char *body) {
     }
     if (lk >= 0) close(lk);
     if (services) system("sh /usr/local/services.sh </dev/null >/dev/null 2>&1 &");
-    if (quality) system("sh /usr/local/video_quality.sh restart </dev/null >/dev/null 2>&1 &");
     send_response(fd, 200, "OK", "application/json", "{\"status\":\"ok\"}");
 }
 

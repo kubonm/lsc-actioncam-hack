@@ -486,6 +486,109 @@ static void jpeg_result(int ok) {
     venc_close(g_jpeg_handle); g_jpeg_handle = -1; bad = 0;
 }
 
+/* Picture quality of the main stream, VIDEO_QUALITY in cam.conf (WebUI: Camera, Picture).
+   ak_venc_set_qp() changes the running encoder: no restart, viewers notice nothing. A higher minqp
+   means less detail and smaller frames.
+     smooth 36, balanced 32 (as baked), detail 28
+     auto (default)  the RTSP front below counts, for each viewer, how many frames find more than
+                     QA_LATE_MS of picture still waiting to go out. Often: less detail. Hardly ever
+                     for a while: a bit more detail. The best viewer counts, so one viewer with a bad
+                     connection of its own does not spoil the picture for the others.
+   WiFi signal alone is no measure: a noisy dark room at -51 dBm needed smaller frames than a bright
+   one at -50 dBm. */
+#define QA_LATE_MS  250
+#define QA_MIN      28
+#define QA_MAX      40
+#define QA_MAXQP    43                        /* as in _ht_hw_settings.ini */
+#define QA_VIEWERS  8
+#define QA_STATE    "/tmp/video_quality"      /* "<mode> <minqp> <late %> <viewers>", read by camweb */
+typedef int (*venc_get_attr_fn)(int handle, void *attr);
+typedef int (*venc_set_qp_fn)(int handle, int minqp, int maxqp);
+static struct qview { volatile int used, settled; volatile unsigned frames, late; } g_qview[QA_VIEWERS];
+static pthread_mutex_t g_qview_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static struct qview *qview_get(void) {
+    struct qview *v = NULL;
+    pthread_mutex_lock(&g_qview_mutex);
+    for (int i = 0; i < QA_VIEWERS && !v; i++) if (!g_qview[i].used) { v = &g_qview[i]; v->frames = v->late = 0; v->settled = 0; v->used = 1; }
+    pthread_mutex_unlock(&g_qview_mutex);
+    return v;                                 /* NULL: not counted, still served */
+}
+
+/* handle of the running 1920 wide video encoder and its minqp, -1 if there is none yet */
+static int venc_main(int *minqp) {
+    for (int h = 0; h < 8; h++) {
+        uint32_t a[32]; memset(a, 0, sizeof(a));          /* the vendor fills 64 bytes */
+        if (h == g_jpeg_handle || ((venc_get_attr_fn)A(ak_venc_get_attr))(h, a) != 0) continue;
+        int qp = a[5] >> 16;
+        if ((a[0] & 0xffff) == 1920 && (a[1] & 0xffff) <= 30 && qp >= 10 && qp <= 51 && a[6] == QA_MAXQP) { *minqp = qp; return h; }
+    }
+    return -1;
+}
+
+static int quality_mode(void) {               /* minqp of a fixed quality, 0 = auto */
+    char line[256]; int m = 0;
+    FILE *f = fopen("/etc/config/cam.conf", "r");
+    if (!f) return 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "VIDEO_QUALITY=", 14) != 0) continue;
+        m = strstr(line, "smooth") ? 36 : strstr(line, "balanced") ? 32 : strstr(line, "detail") ? 28 : 0;
+    }
+    fclose(f);
+    return m;
+}
+
+static void *quality_worker(void *arg) {
+    (void)arg;
+    int h = -1, baked = 0, qp = 0, set = 0, mode = -1, good = 0, hold = 4, tick = 0, wentdown = 0, idle = 0;
+    while (h < 0) { sleep(3); h = venc_main(&baked); }
+    qp = set = baked;
+    {   /* the camera app was restarted: go on where auto was */
+        char m[16] = ""; int q = 0; FILE *f = fopen(QA_STATE, "r");
+        if (f) { if (fscanf(f, "%15s %d", m, &q) == 2 && !strcmp(m, "auto") && q >= QA_MIN && q <= QA_MAX) qp = q; fclose(f); }
+    }
+    for (;; sleep(5)) {
+        int late = -1, viewers = 0, m = quality_mode();
+        if (m != mode) { mode = m; good = 0; hold = 4; tick = 0; for (int i = 0; i < QA_VIEWERS; i++) g_qview[i].frames = g_qview[i].late = 0; }
+        else tick++;
+        int window = tick && tick % 3 == 0;                /* every 15 s */
+        if (window) {
+            for (int i = 0; i < QA_VIEWERS; i++) {
+                if (!g_qview[i].used) continue;
+                unsigned fr = g_qview[i].frames, la = g_qview[i].late;
+                g_qview[i].frames = g_qview[i].late = 0; viewers++;
+                if (!g_qview[i].settled) { g_qview[i].settled = 1; continue; }   /* the start is always a burst */
+                if (fr >= 60 && (late < 0 || (int)(la * 100 / fr) < late)) late = la * 100 / fr;
+            }
+            if (!mode && late >= 8) {
+                if (wentdown && hold < 60) hold *= 2;      /* the last step to more detail was too much: wait longer */
+                wentdown = 0; good = 0; if (qp < QA_MAX) qp += 2;
+            } else if (!mode && late >= 0 && late <= 2) {
+                if (++good >= hold && qp > QA_MIN) { qp--; good = 0; if (wentdown && hold > 4) hold /= 2; wentdown = 1; }
+            }
+            if (qp > QA_MAX) qp = QA_MAX;
+            idle = viewers ? 0 : idle + 1;                 /* nobody watches: back to medium, also for the SD card */
+            if (!mode && idle >= 4 && qp != baked) { qp += qp > baked ? -1 : 1; good = 0; hold = 4; wentdown = 0; }
+        }
+        int want = mode ? mode : qp;
+        /* now and then also unchanged, in case the vendor opened the encoder again */
+        if (want != set || tick % 60 == 59) {
+            int b, was = set;
+            if (tick % 60 == 59 && (b = venc_main(&baked)) >= 0) h = b;
+            if (((venc_set_qp_fn)A(ak_venc_set_qp))(h, want, QA_MAXQP) == 0) {
+                set = want;
+                static int logs;
+                if (was != want && logs < 60) { char l[96]; logs++; snprintf(l, sizeof(l), "quality: %s, minqp %d -> %d (%d %% late)", mode ? "fixed" : "auto", was, want, late); log_hook(l); }
+            }
+        }
+        if (window || want != baked || tick == 0) {
+            FILE *f = fopen(QA_STATE ".new", "w");
+            if (f) { fprintf(f, "%s %d %d %d\n", mode ? "fixed" : "auto", set, late, viewers); fclose(f); rename(QA_STATE ".new", QA_STATE); }
+        }
+    }
+    return NULL;
+}
+
 static int patch_code(uintptr_t addr, const uint32_t *code, int words) {
     long ps = sysconf(_SC_PAGESIZE); if (ps <= 0) ps = 4096;
     uintptr_t first = addr & ~(uintptr_t)(ps - 1), last = (addr + words * 4 - 1) & ~(uintptr_t)(ps - 1);
@@ -1489,6 +1592,7 @@ struct rtsp_relay {
     unsigned char *b; int n, drop, vpt, h265; unsigned long dropped;
     unsigned char *o; int on, ooff;          /* queue to the viewer: bytes [ooff, on) not yet written */
     unsigned long fixed;                     /* split vendor packets put back together */
+    struct qview *q; uint32_t qts;           /* late frames for the automatic picture quality */
     unsigned long long sent;                 /* bytes written to the viewer socket */
     uint32_t newts, lastts; int have, rh, cnt; /* newest video RTP time read; last frame noted; ring fill */
     struct { unsigned long long at; uint32_t ts; } ring[RTSP_RING];
@@ -1597,6 +1701,7 @@ static int rtsp_relay_flush(struct rtsp_relay *r, int cfd){
             }
             if (!(u[1] & 1)) {                                   /* RTP; RTCP (odd channel) always goes */
                 int ms = rtsp_queue_ms(r, cfd);
+                if (video && r->q && ts != r->qts) { r->qts = ts; r->q->frames++; if (ms > QA_LATE_MS || r->drop) r->q->late++; }
                 if (r->drop) {
                     if (video && ms < RTSP_LIVE_MS && rtsp_is_keyframe(r, u + 4, ulen - 4)) {
                         r->drop = 0;
@@ -1681,6 +1786,7 @@ static void rtsp_proxy_conn(int cfd){
                 char req[2048]; int cp=rlen<(int)sizeof(req)?rlen:(int)sizeof(req)-1; memcpy(req,acc,cp); req[cp]=0;
                 if(rtsp_req_authed(req)){
                     authed=1; log_hook("RTSP: client authenticated");
+                    if(!R.q) R.q=qview_get();
                     if(rtsp_write_all(bfd,acc,accn)<0){ authed=-1; }
                     accn=0; break;
                 } else if(strncmp(req,"OPTIONS",7)==0 || strncmp(req,"TEARDOWN",8)==0){
@@ -1697,6 +1803,7 @@ static void rtsp_proxy_conn(int cfd){
             if(authed<0) break;
         }
     }
+    if(R.q) R.q->used=0;
     free(R.b); free(R.o);
     close(bfd);
 }
@@ -1772,6 +1879,8 @@ void init_snap_hook(void) {
         pthread_create(&tid9, NULL, talk_thread, NULL);
         pthread_detach(tid9);
 #endif
+        pthread_t tidq;
+        if (pthread_create(&tidq, NULL, quality_worker, NULL) == 0) pthread_detach(tidq);
         if (g_rtsp_auth_on) {
             pthread_t tidr;
             pthread_create(&tidr, NULL, rtsp_auth_thread, NULL);

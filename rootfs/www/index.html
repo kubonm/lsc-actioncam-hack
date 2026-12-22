@@ -253,7 +253,7 @@ footer svg{width:16px;height:16px;fill:currentColor}
         <div class="row"><div><b>Brightness</b></div><div class="inline"><input type="range" min="0" max="100" data-set="brightness" aria-label="Brightness"><output></output></div></div>
         <div class="row"><div><b>Contrast</b></div><div class="inline"><input type="range" min="0" max="100" data-set="contrast" aria-label="Contrast"><output></output></div></div>
         <div class="row"><div><b>Sharpness</b></div><div class="inline"><input type="range" min="0" max="100" data-set="sharpness" aria-label="Sharpness"><output></output></div></div>
-        <div class="row"><div><b>Picture quality</b><small id="vqText">&nbsp;</small><small id="vqRec"></small></div><select id="vq" disabled aria-label="Picture quality"><option value="smooth">Smooth</option><option value="balanced">Balanced</option><option value="detail">Detailed</option></select></div>
+        <div class="row"><div><b>Picture quality</b><small id="vqText">&nbsp;</small><small id="vqRec"></small></div><select id="vq" data-conf="VIDEO_QUALITY" aria-label="Picture quality"><option value="auto">Auto</option><option value="smooth">Smooth</option><option value="balanced">Balanced</option><option value="detail">Detailed</option></select></div>
         <div class="row"><div><b>Flip top to bottom</b><small>With the next one for a camera that hangs upside down</small></div><label class="sw"><input type="checkbox" data-set="flip" aria-label="Flip top to bottom"><i></i></label></div>
         <div class="row"><div><b>Mirror left to right</b></div><label class="sw"><input type="checkbox" data-set="mirror" aria-label="Mirror left to right"><i></i></label></div>
         <div class="row"><div><b>Wide dynamic range</b><small>For scenes with bright and dark areas</small></div><label class="sw"><input type="checkbox" data-set="wdr" aria-label="Wide dynamic range"><i></i></label></div>
@@ -488,10 +488,10 @@ async function status(){
   $('sSd').textContent=ok?gb(sd.used_mb)+' used, '+gb(sd.free_mb)+' free':ro?'Read-only after a card error: nothing is recorded. Restart the camera, or erase the card':sd.detected?'Not readable':'No card in the camera';$('bFormat').disabled=!sd.detected;
   $('fRam').textContent=s.ram.usage_pct+' % used';$('fLoad').textContent='load '+s.load.toFixed(1);
   $('fView').textContent=s.services.rtsp_clients;
-  $('fUp').textContent=ago(s.uptime_sec);if(s.last_reboot!=null){$('fWhy').textContent=s.last_reboot.split(':')[0]||'unknown';$('fWhy').title=s.last_reboot;$('fBoot').textContent='boot #'+s.boot_count;}$('fVer').textContent='firmware '+s.fw_version+(fwNew&&fwNew!==s.fw_version?', '+fwNew+' is out':'');$('sVer').textContent='Version '+s.fw_version;checkFw(s.fw_version);
+  $('fUp').textContent=ago(s.uptime_sec);if(s.last_reboot!=null){$('fWhy').textContent=s.last_reboot.split(':')[0]||'unknown';$('fWhy').title=s.last_reboot;$('fBoot').textContent='boot #'+s.boot_count;}$('fVer').textContent='firmware '+s.fw_version+(fwNew&&fwNew!==s.fw_version?', '+fwNew+' is out':'');$('sVer').textContent='Version '+s.fw_version;checkFw(s.fw_version,s.fw_time||0);
   $('rtsp').textContent='rtsp://'+(s.hostname||'root')+':PASSWORD@'+(s.wifi.ip||location.hostname)+':554/main_ch';
   $('ipNow').textContent='Now '+(s.wifi.ip||'none');
-  if(!$('vq').disabled)vqShow();
+  vqShow();
   $('tMotion').hidden=!s.motion.detected;
   const r=s.record;
   if(r){$('tRec').hidden=!r.active;if(!$('recOn').disabled)$('recOn').checked=r.enabled;
@@ -602,28 +602,21 @@ onSubmit('wifiForm',async()=>{
 /* ---------- services ---------- */
 async function loadConfig(){
   try{const c=await api('/api/config');
-    all('[data-conf]').forEach(e=>{const k=e.dataset.conf,v=c[k];if(e.type==='checkbox')e.checked=OFF_DEFAULT.includes(k)?v==='1':v!=='0';else e.value=v||(k==='BTN_LONG'?'reboot':'chime');});
-    vqSaved=VQ[c.VIDEO_QUALITY]?c.VIDEO_QUALITY:'balanced';$('vq').value=vqSaved;$('vq').disabled=false;vqShow();
+    all('[data-conf]').forEach(e=>{const k=e.dataset.conf,v=c[k];if(e.type==='checkbox')e.checked=OFF_DEFAULT.includes(k)?v==='1':v!=='0';else e.value=v||({BTN_LONG:'reboot',VIDEO_QUALITY:'auto'}[k]||'chime');});
+    vqShow();
     $('mHost').value=c.MQTT_BROKER;$('mPort').value=c.MQTT_PORT||1883;$('mHa').checked=c.MQTT_HA!=='0';$('mTopic').value=!c.MQTT_BROKER&&(!c.MQTT_TOPIC||c.MQTT_TOPIC==='lsccam')&&st?st.hostname.toLowerCase():c.MQTT_TOPIC||'lsccam';$('mUser').value=c.MQTT_USER;$('mPass').value='';$('mPass').placeholder=c.MQTT_PASS_SET?'saved, unchanged':'';
     const m=$('mState');m.textContent=c.MQTT_BROKER?(c.mqtt_running?'Running':'Not running'):'Off';m.className='state '+(c.MQTT_BROKER?(c.mqtt_running?'ok':'bad'):'');
     hint();$('mdnsName').textContent=(st&&st.hostname?st.hostname.toLowerCase()+'.local, ':'')+'mDNS';
   }catch(e){fail(e);}
 }
-/* Picture quality. Advice from measurements: at -50 dBm "balanced" brought no more late frames than
-   "smooth", at -57 dBm in a dark room it did. "Detailed" is never recommended, only offered. */
-const VQ={smooth:'Less detail, but steadier. For weaker WiFi and for dark rooms',balanced:'More detail. For a strong WiFi signal',detail:'Most detail and up to twice the data. Only close to the router, the picture can stutter'};
-let vqSaved='balanced';
+/* Picture quality: the camera measures how often viewers get the picture late (status.video) */
+const VQ={auto:'The camera adjusts the detail to what its WiFi can carry',smooth:'Always less detail. Steadiest, for weak WiFi',balanced:'Always medium detail',detail:'Always most detail. Can stutter unless the WiFi is very good'};
 function vqShow(){
-  $('vqText').textContent=VQ[$('vq').value]||'';
-  if(!st||!st.wifi||!(st.wifi.signal_dbm<0))return;
-  const q=st.wifi.signal_dbm,r=q>=-55?'balanced':'smooth';
-  $('vqRec').textContent='Recommended here: '+(r==='smooth'?'Smooth':'Balanced')+', WiFi signal '+q+' dBm';
+  const q=$('vq').value,v=st&&st.video;$('vqText').textContent=VQ[q]||'';
+  const now=v&&v.minqp?'Now: '+(v.minqp<=29?'most':v.minqp<=33?'medium':v.minqp<=36?'less':'least')+' detail':'';
+  $('vqRec').textContent=q==='auto'?now:'Recommended: Auto'+(v&&v.late_pct>=8?'. Viewers get the picture late right now':'');
 }
-$('vq').onchange=async()=>{
-  const v=$('vq').value;vqShow();
-  if(!await ask('Change the picture quality?','The picture stops for all viewers, usually for 10 to 20 seconds, and then comes back by itself.','Change')){$('vq').value=vqSaved;vqShow();return;}
-  try{await save('/api/config',{VIDEO_QUALITY:v});vqSaved=v;toast('Saved, the picture comes back in a moment');}catch(x){fail(x);$('vq').value=vqSaved;vqShow();}
-};
+$('vq').addEventListener('change',vqShow);
 const hint=()=>$('mHint').textContent='Motion: '+($('mTopic').value||'lsccam')+'/motion (ON, OFF). State: '+($('mTopic').value||'lsccam')+'/status. Leave the server empty to switch MQTT off.';
 $('mTopic').oninput=hint;
 all('[data-conf]').forEach(e=>e.onchange=async()=>{try{await save('/api/config',{[e.dataset.conf]:val(e)});toast('Saved');}catch(x){fail(x);loadConfig();}});
@@ -669,22 +662,28 @@ function upload(f,force){
 
 /* Newest release: asked by this browser (the camera may have no internet), at most every 6 hours.
    Versions are commit hashes, so "different from the newest release" is all that can be said. */
+/* Version names are commit hashes and say nothing about the order. GitHub's created_at of a release is the
+   time of its commit, and the camera knows the time of the commit it was built from (curT, 0 = unknown). */
 let fwNew='',fwAsked=false;
-async function checkFw(cur){
+async function checkFw(cur,curT){
   if(fwAsked)return;fwAsked=true;
   let r=null;try{r=JSON.parse(localStorage.getItem('fwRelease')||'null');}catch(e){}
-  if(!r||!r.sha||!(Date.now()-r.t<6*3600e3)){
+  const age=r?Date.now()-r.t:1e12;   /* a camera newer than the remembered release: probably just updated, look again */
+  if(!r||!r.sha||!r.ct||!(age<6*3600e3)||(curT>r.ct&&age>6e5)){
     try{const c=new AbortController();setTimeout(()=>c.abort(),8000);
       const j=await(await fetch('https://api.github.com/repos/kubonm/lsc-actioncam-hack/releases/latest',{cache:'no-store',signal:c.signal})).json();
       if(j&&/^fw-[0-9a-f]{7}$/.test(j.tag_name||'')){const v=j.tag_name.slice(3),a=(j.assets||[]).find(x=>x.name==='mtd7_'+v+'.bin'),m=/^sha256:([0-9a-f]{64})$/.exec(a&&a.digest||'');
-        r={t:Date.now(),v,url:j.html_url,sha:m?m[1]:''};try{localStorage.setItem('fwRelease',JSON.stringify(r));}catch(e){}}
+        r={t:Date.now(),v,ct:Date.parse(j.created_at)/1000||0,url:j.html_url,sha:m?m[1]:''};try{localStorage.setItem('fwRelease',JSON.stringify(r));}catch(e){}}
     }catch(e){}
   }
   if(!r||!r.v)return;
   const el=$('sFwNew');
   if(r.v===cur){el.textContent='This is the newest release';return;}
-  fwNew=r.v;el.textContent='Newest release: ';
+  const newer=curT>0&&r.ct>0&&curT>r.ct;
+  if(!newer)fwNew=r.v;
+  el.textContent=newer?'Newer than the release on GitHub, ':'Newest release: ';
   const a=document.createElement('a');a.href=/^https:\/\/github\.com\//.test(r.url||'')?r.url:'https://github.com/kubonm/lsc-actioncam-hack/releases';a.target='_blank';a.rel='noopener';a.textContent=r.v;
+  if(newer){el.append(a);return;}
   if(r.sha){el.append(a);$('fwGhT').textContent='Version '+r.v+' is out';$('fwGhRow').hidden=false;$('bFwGh').onclick=()=>ghUpdate(r.v,r.sha);}
   else el.append(a,', download mtd7_'+r.v+'.bin and update from that file');
   $('fVer').textContent='firmware '+cur+', '+r.v+' is out';
