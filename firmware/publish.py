@@ -60,8 +60,8 @@ def main():
         print("sd/new/kit = kit of " + ver)
         # and the ready image: the card then writes it at once instead of building it on the camera
         # (several minutes). Ignored by git, so the public card still builds from the camera's own firmware.
-        shutil.copy2(dst, os.path.join(ROOT, "sd", "new", "mtd7_final.bin"))
-        print("sd/new/mtd7_final.bin = " + name)
+        shutil.copy2(dst, os.path.join(ROOT, "sd", "new", "mtd7.bin"))
+        print("sd/new/mtd7.bin = " + name)
     else:
         print("WARNING: out/kit does not belong to this image, sd/new/kit left as it was")
     print(f"Published firmware/{name}")

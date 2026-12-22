@@ -16,7 +16,7 @@ SD="/tmp/sd"
 [ -d "$SD/custom" ] || SD="/mnt"
 SCFG="$SD/custom/configs/hack.conf"
 FAC="$SD/_ak39_factory.ini"
-IMG="$SD/mtd7_final.bin"
+IMG="$SD/mtd7.bin"
 MU="$SD/mtd_update"; [ -f "$MU" ] || MU="$SD/kit/usr/local/mtd_update"
 
 mkdir -p "$SD/logs" 2>/dev/null
@@ -56,6 +56,8 @@ fi
 
 [ -f "$IMG" ] || [ -d "$SD/kit" ] || { log "no firmware on the card -> backup only"; exit 1; }
 [ -f "$MU" ]  || { log "ERROR: missing $MU"; exit 1; }
+# For example the camera's own backup copied here by mistake: it would be "installed" again after every restart.
+[ -f "$IMG" ] && cmp -s "$IMG" /dev/mtd7 && { log "$IMG is what the camera already runs -> nothing to do"; exit 0; }
 
 # --- is it the right camera? The image replaces drivers and the sensor setup, on other hardware
 # or with another kernel the camera would not start any more. ---

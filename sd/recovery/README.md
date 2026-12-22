@@ -80,7 +80,8 @@ If the camera will join another network than this PC, say so: `python recover.py
 
 ## Afterwards
 
-- Open `http://CAMERA_IP:81` and the stream `rtsp://CAMERA_IP:554/main_ch`.
+- Open `http://CAMERA_IP:81` and the stream `rtsp://root:PASSWORD@CAMERA_IP:554/main_ch` (the WebUI password,
+  `LSCActionCam` if you never changed it).
 - Delete `usr.sqsh4` and above all `cam.conf` from the card: it holds the WiFi password in plain text.
 - Do not share logs before reading them. A booting camera may print network settings.
 

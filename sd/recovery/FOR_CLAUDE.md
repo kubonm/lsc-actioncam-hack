@@ -24,7 +24,7 @@ Read this before helping with a dead LSC camera or releasing new firmware. Detai
    Do not run it hidden in the background.
 5. Afterwards read the newest file in `logs/`. Proof of success is `RC-VERIFIED`, or a `--check` result with APP `OK`.
    "It booted" alone is not proof.
-6. Check WebUI (81) and RTSP (554). Try more than once, the camera needs about a minute after boot.
+6. Check WebUI (81) and RTSP (554, with the WebUI password: without it the answer is 401, that is not a fault). Try more than once, the camera needs about a minute after boot.
 
 One program at a time can use the COM port, and one chat at a time should work with a camera.
 
@@ -46,7 +46,7 @@ The image must be the final `mtd7` file, exactly 5242880 bytes. Versions have at
 |---|---|
 | Writing `mtd7` over UART with `sf update` and CRC read-back | done on cam1, 2026-12-12 |
 | Autonomous script in `recover.py` (wires released after the beep) | offline tests only |
-| Method A, SD only | derived from the bootloader code, never tried |
+| Method A, SD only | proven by the OpenLSC project on a 3215672.3, never tried by us |
 | `update.tar` / `DO_RECOVER` on a dead `mtd7` | does not work |
 
 Update this table when something has been tested. Open work is listed in `TECHNICAL.md`, section 7.

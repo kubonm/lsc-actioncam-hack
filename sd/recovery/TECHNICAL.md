@@ -119,7 +119,7 @@ Status: `fatload`, `crc32`, `sf probe/update/read`, `mw.b`, `printenv` and `rese
 
 1. Try Method A on a real camera with a dead `mtd7`.
 2. Run Method B's autonomous script once on a healthy camera, then on a dead one.
-3. `DO_RECOVER` check: fixed in `e9eeb90` (`build/patches/main.sh.patch`, 2026-12-12). The function was run on cam2 with a real
+3. `DO_RECOVER` check: fixed in `e9eeb90` (`build/patches/<vendor version>/main.sh.patch`, 2026-12-12). The function was run on cam2 with a real
    card in dry-run mode. A real `DO_RECOVER` card at power-on has not been tried. It still cannot help when `mtd7` does
    not mount.
 4. Find out how the write on cam1 was interrupted.

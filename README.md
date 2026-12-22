@@ -9,22 +9,14 @@ installation.
 
 ![WebUI with the picture and its settings](docs/webui-light.png)
 
-<details><summary>Dark theme and phone</summary>
-
-![Recordings in the dark theme](docs/webui-dark.png)
-
-![WebUI on a phone](docs/webui-phone.png)
-
-</details>
-
 ## What it does
 
 - **WebUI** on port 81 for computer and phone, light and dark: live picture, settings, recordings, logs, firmware.
-  It tells when a newer release is out (your browser asks GitHub, at most every 6 hours) and updates with one click:
-  the camera downloads the image and writes it only if its SHA-256 matches the one GitHub gave the browser. Settings
-  can be saved to a file that another camera can load (without name, WiFi, address and passwords)
-  update over WiFi
-- **RTSP** `rtsp://NAME:PASSWORD@CAMERA_IP:554/main_ch`, 1080p H.264, 15 fps by day and 10 fps at night. The user
+  Settings can be saved to a file that another camera can load (without name, WiFi, address and passwords)
+- **Update over WiFi** with one click: the WebUI tells when a newer release is out (your browser asks GitHub, at most
+  every 6 hours). The camera downloads the image and writes it only if its SHA-256 matches the one GitHub gave the
+  browser. A camera with a newer firmware than the release is left alone
+- **RTSP** `rtsp://NAME:PASSWORD@CAMERA_IP:554/main_ch`, 1080p H.264, 15 fps, 10 fps when it is dark. The user
   name is the camera name (or `root`), the password is the WebUI password. Use RTSP over TCP (VLC, ffmpeg, go2rtc
   and Home Assistant do).
 - **Picture quality:** in Auto (default) the camera measures whether viewers get the picture late and adjusts the
@@ -32,8 +24,8 @@ installation.
 - **Motion detection** with recording to the SD card, oldest clips are deleted when the card is full
 - **Two-way audio** from the WebUI, automatic IR night mode
 - **ONVIF** (discovery, stream and snapshot address), **mDNS** `<hostname>.local`
-- **Home Assistant** over MQTT: the camera adds itself with motion, recording, night vision, light, chime, restart
-  and why it last restarted
+- **Home Assistant** over MQTT: the camera adds itself with motion, recording, night vision, status light, chime,
+  restart, WiFi signal, free space on the SD card and why it last restarted
 - **Self-healing:** restarts the stream when the vendor encoder stops, restores WiFi, sets the clock over NTP
 - **Health record:** the WebUI shows why the camera last restarted (WebUI, button, Home Assistant, update,
   watchdog, or a power cut). Once a day it writes one line about uptime, restarts, memory, WiFi and the SD card to
@@ -84,9 +76,9 @@ Use the camera only in a network you trust and never forward its ports to the in
 You do not need the ready-made files. The sources contain no vendor software, the image is built from a backup of
 your own camera.
 
-1. Get the original `mtd7`, exactly 5242880 bytes: prepare the card from `sd/new/` **without** `mtd7_final.bin` and
-   start the camera. It saves its whole flash to `backup/<MAC>/` on the card and changes no firmware. You need `mtd7.bin`;
-   keep the rest safe, it is the way back to the original firmware.
+1. Get the original `mtd7`, exactly 5242880 bytes: prepare the card from `sd/new/` **without** `kit/` and
+   `mtd7.bin` and start the camera. It saves its whole flash to `backup/<MAC>/` on the card and changes no firmware. You need the
+   `mtd7.bin` from there; keep it all safe, it is the way back to the original firmware.
 2. On Linux with `squashfs-tools`, a C compiler and an `arm-linux-musleabi` cross compiler:
 
    ```sh
@@ -106,8 +98,9 @@ your own camera.
 ## Install
 
 - **New camera:** see [sd/new/README.md](sd/new/README.md).
-- **Camera that already runs this firmware:** WebUI, *System*, *Firmware update*. The camera stops everything else,
-  writes only what differs, reads every byte back and restarts by itself. Do not cut the power meanwhile.
+- **Camera that already runs this firmware:** WebUI, *System*, *Firmware*: *Update* takes the newest release from GitHub,
+  *Update from file* an image from your computer. The camera stops everything else, writes only what differs, reads
+  every byte back and restarts by itself. Do not cut the power meanwhile.
 - **Dead camera:** see [sd/recovery/README.md](sd/recovery/README.md).
 
 Only the application partition `mtd7` is ever written. Bootloader, kernel and root filesystem stay original.
@@ -127,9 +120,14 @@ A firmware version is the short hash of the commit it was built from.
 
 ## Known limits
 
-- The vendor encoder stops now and then, after 10 to 52 hours in our cameras. The camera notices it within a minute and restarts itself.
+- With vendor version 6.2802.61.133 underneath the video encoder stopped now and then, after 10 to 52 hours. Two cameras
+  on 6.2802.78.158, which the ready-made image uses, ran 95 hours without it. If it happens, the camera notices it
+  within a minute and restarts the stream.
+- Rarely, seen once so far, the still picture stops after a start: `/snapshot.jpg` answers 503 and motion detection does
+  not work, while RTSP goes on. A driver of the manufacturer waits forever. Restart the camera.
 - RTSP offers one stream only, there is no low-resolution one.
-- The first installation with the current flashing tool has not been repeated on a factory-new camera yet.
+- The first installation was last done on a factory-new camera with a ready image on the card. Building the firmware
+  on the camera itself (what the released zip does) has not been repeated on a factory-new one yet.
 
 ## Credits
 
