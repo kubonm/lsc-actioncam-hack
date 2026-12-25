@@ -120,7 +120,7 @@ extern int IPC_APP_format_sd(void) __attribute__((weak));
 
 /* Native 2-way-audio talk API (absolute addresses, ARM non-PIE, from .dynsym of
    anyka_ipc md5 6fe2b740). Used by the chime (below, all builds) and by the
-   WebSocket talkback server (#ifdef TALK_AUDIO). The runtime file-player
+   WebSocket talkback server and the RTSP backchannel. The runtime file-player
    ht_audio_codec_play_audio_file_v1 returns BUSY for user-triggered playback, so
    the chime goes through the talk/ADEC path instead (set_talk(1)+talk_open ->
    play_talk_data(G711) -> talk_close+set_talk(0)). */
@@ -136,7 +136,7 @@ static int (*ht_play_talk)(void*,int) = (int(*)(void*,int))A(ht_audio_codec_play
 static int (*ht_codec_init)(void)     = (int(*)(void))A(ht_audio_codec_init);      /* ht_audio_codec_init */
 static int (*ht_start_decode)(int)    = (int(*)(int))A(ht_audio_codec_start_decode);       /* ht_audio_codec_start_decode(chan): 8kHz/16/mono G711 */
 static int (*ht_stop_decode)(int)     = (int(*)(int))A(ht_audio_codec_stop_decode);       /* ht_audio_codec_stop_decode(chan) */
-static volatile int g_talk_busy  = 0; /* a talk device session (chime or WS) owns AO/ADEC */
+static volatile int g_talk_busy  = 0; /* a talk device session (chime, WS or RTSP) owns AO/ADEC */
 static volatile int g_chime_busy = 0; /* a chime is currently playing (de-dupes PING) */
 static volatile int g_talk_vol   = 100; /* speaker volume (0..100) for talk+chime; set_talk sets only ~2, we override louder. SPKVOL <n> tunes it live */
 
@@ -748,8 +748,8 @@ static void *chime_worker(void *arg) {
     enable_speaker_hw();
 
     int reopened = 0;
-    if (!g_talk_busy) {                 /* no live talkback session -> open talk ourselves */
-        g_talk_busy = 1; reopened = 1;
+    if (!__sync_lock_test_and_set(&g_talk_busy, 1)) {   /* no live talkback session -> open talk ourselves */
+        reopened = 1;
         if (ht_set_talk)  ht_set_talk(1);
         if (ht_codec_init) ht_codec_init();          /* idempotent; ensures talk codec global is set */
         int sd1 = ht_start_decode ? ht_start_decode(1) : -99; /* decoder play_talk_data feeds */
@@ -1345,12 +1345,7 @@ static void *snap_thread(void *arg) {
  *                             -> ak_adec_send_stream -> ADEC -> speaker
  *   enable:  ht_media_service_set_talk(1); ht_audio_codec_talk_open();
  *   disable: ht_audio_codec_talk_close(); ht_media_service_set_talk(0);
- * Gated by -DTALK_AUDIO so the default build stays byte-identical.
  * ============================================================================ */
-#ifdef TALK_AUDIO
-#include <netinet/in.h>
-#include <arpa/inet.h>
-
 /* ht_set_talk/ht_talk_open/ht_talk_close/ht_play_talk and g_talk_busy are defined
    above (shared with the chime, which needs them in every build). */
 
@@ -1430,6 +1425,24 @@ static int talk_allowed(const char *req) {
     return 1;
 }
 
+/* Speaker on and off for talking. The caller has set g_talk_busy; closing clears it. */
+static void talk_dev_open(const char *who) {
+    if (ht_set_talk) ht_set_talk(1);
+    if (ht_codec_init) ht_codec_init();
+    int tsd1 = ht_start_decode ? ht_start_decode(1) : -99;
+    int tsd0 = ht_start_decode ? ht_start_decode(0) : -99;
+    { char lb[80]; snprintf(lb,sizeof(lb),"%s: session start, start_decode ret sd1=%d sd0=%d", who, tsd1, tsd0); log_hook(lb); }
+    if (ht_talk_open) ht_talk_open();
+    if (ht_audio_codec_set_ao_volume) ht_audio_codec_set_ao_volume(g_talk_vol); /* louder speaker for talkback */
+}
+static void talk_dev_close(const char *who) {
+    if (ht_talk_close) ht_talk_close();
+    if (ht_stop_decode) { ht_stop_decode(1); ht_stop_decode(0); }
+    if (ht_set_talk)  ht_set_talk(0);
+    g_talk_busy = 0;
+    { char lb[64]; snprintf(lb,sizeof(lb),"%s: session end", who); log_hook(lb); }
+}
+
 static void talk_session(int cfd) {
     char req[1536]; int rn=0, r;
     struct timeval t0 = { 5, 0 };                       /* one client at a time: nobody may block the rest */
@@ -1458,16 +1471,8 @@ static void talk_session(int cfd) {
         "Sec-WebSocket-Accept: %s\r\n\r\n", acc);
     if (send(cfd,resp,rl,MSG_NOSIGNAL)!=rl) return;
 
-    if (g_talk_busy) { unsigned char cf[2]={0x88,0x00}; send(cfd,cf,2,MSG_NOSIGNAL); return; }
-    g_talk_busy = 1;
-    log_hook("TALK: session start -> set_talk(1)+start_decode+talk_open()");
-    if (ht_set_talk) ht_set_talk(1);
-    if (ht_codec_init) ht_codec_init();
-    int tsd1 = ht_start_decode ? ht_start_decode(1) : -99;
-    int tsd0 = ht_start_decode ? ht_start_decode(0) : -99;
-    { char lb[64]; snprintf(lb,sizeof(lb),"TALK: start_decode ret sd1=%d sd0=%d", tsd1, tsd0); log_hook(lb); }
-    if (ht_talk_open) ht_talk_open();
-    if (ht_audio_codec_set_ao_volume) ht_audio_codec_set_ao_volume(g_talk_vol); /* louder speaker for talkback */
+    if (__sync_lock_test_and_set(&g_talk_busy, 1)) { unsigned char cf[2]={0x88,0x00}; send(cfd,cf,2,MSG_NOSIGNAL); return; }
+    talk_dev_open("TALK");
 
     struct timeval tv; tv.tv_sec=15; tv.tv_usec=0;
     setsockopt(cfd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
@@ -1490,11 +1495,7 @@ static void talk_session(int cfd) {
         if ((op==0x2 || op==0x1) && len>0 && ht_play_talk) ht_play_talk(pl,(int)len);
     }
 
-    if (ht_talk_close) ht_talk_close();
-    if (ht_stop_decode) { ht_stop_decode(1); ht_stop_decode(0); }
-    if (ht_set_talk)  ht_set_talk(0);
-    g_talk_busy = 0;
-    log_hook("TALK: session end -> talk_close()+stop_decode+set_talk(0)");
+    talk_dev_close("TALK");
 }
 
 static void *talk_thread(void *arg) {
@@ -1515,7 +1516,6 @@ static void *talk_thread(void *arg) {
     }
     return NULL;
 }
-#endif /* TALK_AUDIO */
 
 /* ===================================================================== *
  *  RTSP password front (HTTP Basic). Owns :554, splices to 127.0.0.1:8554.
@@ -1596,6 +1596,11 @@ struct rtsp_relay {
     unsigned long long sent;                 /* bytes written to the viewer socket */
     uint32_t newts, lastts; int have, rh, cnt; /* newest video RTP time read; last frame noted; ring fill */
     struct { unsigned long long at; uint32_t ts; } ring[RTSP_RING];
+    /* client side: requests and '$' frames, looked at because of the backchannel (see below) */
+    unsigned char *c; int cn;
+    int id, vsetup, talk;                    /* talk: channel of the client's sound, -1 = not set up */
+    char sess[16], vsess[64];                /* our own session, the vendor's session */
+    char sdp_cseq[32];                       /* DESCRIBE that asked for the backchannel, "" = none */
 };
 static int rtsp_outq(int fd){ int q = 0; if (ioctl(fd, TIOCOUTQ, &q) < 0) return 0; return q; }
 /* queue bytes for the viewer; 1 = no room */
@@ -1667,6 +1672,199 @@ static void rtsp_sniff_sdp(struct rtsp_relay *r, const unsigned char *m, int len
         else if (!memcmp(m + j + 1, "H265", 4)) { r->vpt = pt; r->h265 = 1; }
     }
 }
+/* Two-way audio the standard way (ONVIF Streaming Specification, 5.3 "Back channel connection"):
+   whoever sends "Require: www.onvif.org/ver20/backchannel" with DESCRIBE gets one more track in the
+   SDP and may send G.711 u-law sound to it. go2rtc, and so Home Assistant and Frigate, does this for
+   every viewer, also when nobody talks. The vendor server knows nothing about it, so the front
+     - adds the track to the SDP and answers its SETUP,
+     - answers everything itself in a session that has only this track (go2rtc talks over a second
+       connection, not to disturb the picture),
+     - takes the sound out of the client's data; the vendor server never sees it.
+   The speaker is taken with the first sound packet and given back 2 s after the last one, so a
+   viewer who only could talk does not block the WebUI, the chime or another viewer. While somebody
+   else has it, the sound is thrown away and the picture goes on.
+   A thread of its own feeds the speaker: opening it takes a while and must not hold up the picture. */
+#define BT_TRACK   "backchannel"
+#define BT_CAP     4000              /* bytes = 1/8 ms: at most 0.5 s waits, live, not late */
+#define BT_KEEP    1600              /* what stays of it when more comes */
+#define BT_LEAD_MS 160               /* how far ahead of real time the speaker is fed */
+#define BT_IDLE_MS 2000
+#define RTSP_CLIENT_CAP (96 * 1024)  /* the longest '$' frame or request with its body */
+static struct { pthread_mutex_t mx; int owner, stop, closing, n; unsigned char b[BT_CAP]; } g_bt = { PTHREAD_MUTEX_INITIALIZER };
+
+static uint32_t mono_ms(void){       /* Not clock_gettime(): see uptime_s() in mqttpub.c */
+    long t[2] = {0, 0};
+#ifdef SYS_clock_gettime32
+    syscall(SYS_clock_gettime32, 1, t);
+#else
+    syscall(SYS_clock_gettime, 1, t);
+#endif
+    return (uint32_t)t[0] * 1000u + (uint32_t)(t[1] / 1000000);
+}
+static void *bt_worker(void *arg){
+    (void)arg;
+    talk_dev_open("RTSP talk");
+    uint32_t end = mono_ms(), last = end;     /* when the sound fed so far ends; last sound */
+    for (;;) {
+        unsigned char f[320]; int n = 0, quit = 0;
+        uint32_t now = mono_ms();
+        pthread_mutex_lock(&g_bt.mx);
+        if (g_bt.n > 0) {
+            last = now;
+            if ((int32_t)(end - now) < BT_LEAD_MS) {
+                n = g_bt.n < (int)sizeof(f) ? g_bt.n : (int)sizeof(f);
+                memcpy(f, g_bt.b, n); g_bt.n -= n; memmove(g_bt.b, g_bt.b + n, g_bt.n);
+            }
+        } else if (g_bt.stop || now - last > BT_IDLE_MS) quit = g_bt.closing = 1;
+        pthread_mutex_unlock(&g_bt.mx);
+        if (quit) break;
+        if (!n) { usleep(10000); continue; }
+        if ((int32_t)(end - now) < 0) end = now;
+        end += n / 8;
+        if (ht_play_talk) ht_play_talk(f, n);
+    }
+    usleep(BT_LEAD_MS * 1000 + 150000);       /* let the end of it play */
+    talk_dev_close("RTSP talk");
+    pthread_mutex_lock(&g_bt.mx);
+    g_bt.owner = g_bt.closing = 0;
+    pthread_mutex_unlock(&g_bt.mx);
+    return NULL;
+}
+static void bt_stop(int id){
+    pthread_mutex_lock(&g_bt.mx);
+    if (g_bt.owner == id) g_bt.stop = 1;
+    pthread_mutex_unlock(&g_bt.mx);
+}
+/* one RTP packet of sound from connection id */
+static void bt_rtp(int id, const unsigned char *p, int len){
+    if (len < 12 || (p[0] >> 6) != 2 || (p[1] & 0x7f) != 0) return;     /* only PCMU, as offered */
+    int off = 12 + 4 * (p[0] & 0x0f);
+    if (p[0] & 0x10) { if (len < off + 4) return; off += 4 + 4 * ((p[off + 2] << 8) | p[off + 3]); }
+    if (p[0] & 0x20) len -= p[len - 1];
+    p += off; len -= off;
+    if (len <= 0) return;
+    if (len > BT_CAP) { p += len - BT_CAP; len = BT_CAP; }
+    pthread_mutex_lock(&g_bt.mx);
+    if (!g_bt.owner && !__sync_lock_test_and_set(&g_talk_busy, 1)) {
+        pthread_t t;
+        g_bt.owner = id; g_bt.stop = g_bt.n = 0;
+        if (pthread_create(&t, NULL, bt_worker, NULL) == 0) pthread_detach(t);
+        else g_bt.owner = g_talk_busy = 0;
+    }
+    if (g_bt.owner == id && !g_bt.stop && !g_bt.closing) {
+        if (g_bt.n + len > BT_CAP) {          /* too much waits: go on with the newest */
+            int keep = BT_CAP - len < BT_KEEP ? BT_CAP - len : BT_KEEP;
+            if (g_bt.n > keep) { memmove(g_bt.b, g_bt.b + g_bt.n - keep, keep); g_bt.n = keep; }
+        }
+        memcpy(g_bt.b + g_bt.n, p, len); g_bt.n += len;
+    }
+    pthread_mutex_unlock(&g_bt.mx);
+}
+
+/* A reply of the vendor server: remember its session and add our track to the SDP that asked for it.
+   h = length of the header without the empty line, cl = length of the body. 1 = sent here. */
+static int rtsp_reply_seen(struct rtsp_relay *r, const unsigned char *m, int h, int cl){
+    char head[2048], out[2048 + 4096 + 512], base[256] = "", cs[32], ct[64];
+    if (h + 2 >= (int)sizeof(head)) return 0;
+    memcpy(head, m, h + 2); head[h + 2] = 0;                    /* with the \r\n of the last line */
+    if (!r->vsess[0] && hdr_find(head, "Session:", r->vsess, sizeof(r->vsess))) r->vsess[strcspn(r->vsess, "; ")] = 0;
+    if (!r->sdp_cseq[0]) return 0;
+    rtsp_get_cseq(head, cs, sizeof(cs));
+    if (strcmp(cs, r->sdp_cseq)) return 0;
+    r->sdp_cseq[0] = 0;
+    char *l = strstr(head, "Content-Length:");
+    if (!l || cl <= 0 || cl > 4096 || strncmp(head, "RTSP/1.0 200", 12) ||
+        !hdr_find(head, "Content-Type:", ct, sizeof(ct)) || strncmp(ct, "application/sdp", 15)) return 0;
+    const unsigned char *sdp = m + h + 4;
+    int media = rtsp_find(sdp, cl, "\nm="), c = rtsp_find(sdp, media > 0 ? media : cl, "a=control:");
+    if (c >= 0) {                                               /* the same kind of address as the other tracks */
+        int i = 0; c += 10;
+        while (c < cl && sdp[c] > ' ' && i < (int)sizeof(base) - 2) base[i++] = sdp[c++];
+        base[i] = 0;
+        if (!strstr(base, "://")) base[0] = 0; else if (base[i - 1] != '/') strcat(base, "/");
+    }
+    char add[512];
+    int al = snprintf(add, sizeof(add), "%sm=audio 0 RTP/AVP 0\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:0 PCMU/8000\r\n"
+                      "a=control:%s" BT_TRACK "\r\na=sendonly\r\n", sdp[cl - 1] == '\n' ? "" : "\r\n", base);
+    char *rest = strstr(l, "\r\n");
+    int n = snprintf(out, sizeof(out), "%.*sContent-Length: %d%s\r\n", (int)(l - head), head, cl + al, rest);
+    memcpy(out + n, sdp, cl); n += cl;
+    memcpy(out + n, add, al); n += al;
+    return rtsp_out(r, (unsigned char *)out, n) ? -1 : 1;
+}
+
+/* our own answer to a request about the backchannel */
+static int rtsp_answer(struct rtsp_relay *r, const char *req, const char *status, const char *more){
+    char cs[32], a[384]; rtsp_get_cseq(req, cs, sizeof(cs));
+    int n = snprintf(a, sizeof(a), "RTSP/1.0 %s\r\nCSeq: %s\r\nSession: %s\r\n%s\r\n", status, cs,
+                     r->vsetup && r->vsess[0] ? r->vsess : r->sess, more);
+    return rtsp_out(r, (unsigned char *)a, n) ? -1 : 0;
+}
+static int rtsp_is(const char *req, const char *method){ int n = strlen(method); return !strncmp(req, method, n) && req[n] == ' '; }
+
+/* one request; m/len = as received, req = its header as text. -1 = give up */
+static int rtsp_request(struct rtsp_relay *r, int bfd, const unsigned char *m, int len, char *req){
+    char val[256];
+    int ul = strcspn(req, "\r\n"); const char *url = memchr(req, ' ', ul); int ours = 0;
+    if (url) {                                                  /* address of our track? */
+        int n = strcspn(++url, " \r\n"), t = strlen(BT_TRACK);
+        while (n > 0 && url[n - 1] == '/') n--;
+        ours = n > t && url[n - t - 1] == '/' && !strncmp(url + n - t, BT_TRACK, t);
+    }
+    if (ours && rtsp_is(req, "SETUP")) {
+        char *i; int ch = 4;
+        if (!hdr_find(req, "Transport:", val, sizeof(val)) || !strstr(val, "TCP")) return rtsp_answer(r, req, "461 Unsupported Transport", "");
+        if ((i = strstr(val, "interleaved="))) ch = atoi(i + 12);
+        if (ch < 0 || ch > 254) return rtsp_answer(r, req, "461 Unsupported Transport", "");
+        r->talk = ch;
+        if (!r->vsetup && r->q) { r->q->used = 0; r->q = NULL; }   /* only talks: not a viewer */
+        snprintf(val, sizeof(val), "Transport: RTP/AVP/TCP;unicast;interleaved=%d-%d\r\n", ch, ch + 1);
+        return rtsp_answer(r, req, "200 OK", val);
+    }
+    if (rtsp_is(req, "TEARDOWN")) bt_stop(r->id);
+    if (ours || (r->talk >= 0 && !r->vsetup && !rtsp_is(req, "SETUP") && !rtsp_is(req, "DESCRIBE")))
+        return rtsp_answer(r, req, "200 OK", rtsp_is(req, "OPTIONS") ? "Public: OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN\r\n" : "");
+    if (bfd < 0) return -1;
+    if (rtsp_is(req, "SETUP")) { r->vsetup = 1; if (!r->q) r->q = qview_get(); }
+    if (rtsp_is(req, "DESCRIBE") && hdr_find(req, "Require:", val, sizeof(val)) && strstr(val, "backchannel"))
+        rtsp_get_cseq(req, r->sdp_cseq, sizeof(r->sdp_cseq));
+    /* our track was set up first: the client uses our session, the vendor server must see its own */
+    if (hdr_find(req, "Session:", val, sizeof(val)) && !strncmp(val, r->sess, strlen(r->sess))) {
+        int a = rtsp_find(m, len, r->sess), e = a + strlen(r->sess), n = 0;
+        while (a > 0 && m[a - 1] != '\n') a--;
+        while (e < len && m[e] != '\n') e++;
+        if (r->vsess[0]) n = snprintf(val, sizeof(val), "Session: %s\r\n", r->vsess);
+        if (rtsp_write_all(bfd, (const char *)m, a) < 0 || rtsp_write_all(bfd, val, n) < 0) return -1;
+        m += e + 1; len -= e + 1;
+    }
+    return rtsp_write_all(bfd, (const char *)m, len);
+}
+/* everything complete that the client sent: its sound to the speaker, the rest to the vendor server */
+static int rtsp_client_flush(struct rtsp_relay *r, int bfd){
+    int pos = 0, res = 0;
+    while (pos < r->cn && !res) {
+        unsigned char *u = r->c + pos; int left = r->cn - pos, ulen;
+        if (u[0] == '$') {
+            if (left < 4 || left < (ulen = 4 + ((u[2] << 8) | u[3]))) break;
+            if (r->talk >= 0 && (u[1] == r->talk || u[1] == r->talk + 1)) { if (u[1] == r->talk) bt_rtp(r->id, u + 4, ulen - 4); }
+            else if (bfd >= 0) res = rtsp_write_all(bfd, (const char *)u, ulen);
+        } else if (u[0] == '\r' || u[0] == '\n') ulen = 1;      /* allowed between requests */
+        else {
+            char req[2048]; int h = rtsp_find(u, left, "\r\n\r\n"), cl = 0;
+            if (h < 0) { if (left > 16384) return -1; break; }
+            int n = h + 2 < (int)sizeof(req) ? h + 2 : (int)sizeof(req) - 1;
+            memcpy(req, u, n); req[n] = 0;
+            char v[16]; if (hdr_find(req, "Content-Length:", v, sizeof(v))) cl = atoi(v);
+            if (cl < 0 || cl > 65536) return -1;
+            if (left < (ulen = h + 4 + cl)) break;
+            res = rtsp_request(r, bfd, u, ulen, req);
+        }
+        pos += ulen;
+    }
+    if (pos) { memmove(r->c, r->c + pos, r->cn - pos); r->cn -= pos; }
+    return res;
+}
+
 /* send every complete unit in r->b to the viewer: '$'-framed RTP/RTCP or an RTSP message */
 static int rtsp_relay_flush(struct rtsp_relay *r, int cfd){
     static int logs;
@@ -1737,7 +1935,8 @@ static int rtsp_relay_flush(struct rtsp_relay *r, int cfd){
             ulen = h + 4 + cl;
             if (left < ulen) break;
             rtsp_sniff_sdp(r, u, ulen);
-            if (rtsp_out(r, u, ulen)) return -1;
+            int a = rtsp_reply_seen(r, u, h, cl);
+            if (a < 0 || (!a && rtsp_out(r, u, ulen))) return -1;
         }
         pos += ulen;
     }
@@ -1746,7 +1945,7 @@ static int rtsp_relay_flush(struct rtsp_relay *r, int cfd){
 }
 
 /* One client: connect to the loopback backend, gate the control channel until Basic auth
-   succeeds (challenging DESCRIBE/SETUP/PLAY/... with 401), then splice raw both ways. */
+   succeeds (challenging DESCRIBE/SETUP/PLAY/... with 401), then relay both ways. */
 static void rtsp_proxy_conn(int cfd){
     int bfd=socket(AF_INET,SOCK_STREAM,0); if(bfd<0) return;
     { int rb=256*1024; setsockopt(bfd,SOL_SOCKET,SO_RCVBUF,&rb,sizeof(rb)); }  /* slack for the vendor server */
@@ -1754,8 +1953,9 @@ static void rtsp_proxy_conn(int cfd){
     b.sin_family=AF_INET; b.sin_port=htons(RTSP_BACKEND_PORT); b.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     if(connect(bfd,(struct sockaddr*)&b,sizeof(b))<0){ close(bfd); return; }
     struct rtsp_relay R; memset(&R,0,sizeof(R)); R.vpt=96;
-    R.b=malloc(RTSP_RELAY_CAP); R.o=malloc(RTSP_OUT_CAP);
-    if(!R.b||!R.o){ free(R.b); free(R.o); close(bfd); return; }
+    static int ids; R.id=__sync_add_and_fetch(&ids,1); R.talk=-1; snprintf(R.sess,sizeof(R.sess),"79%08d",R.id);
+    R.b=malloc(RTSP_RELAY_CAP); R.o=malloc(RTSP_OUT_CAP); R.c=malloc(RTSP_CLIENT_CAP);
+    if(!R.b||!R.o||!R.c){ free(R.b); free(R.o); free(R.c); close(bfd); return; }
     { int sb=192*1024; setsockopt(cfd,SOL_SOCKET,SO_SNDBUF,&sb,sizeof(sb)); }
     fcntl(cfd,F_SETFL,fcntl(cfd,F_GETFL)|O_NONBLOCK);   /* never wait on the viewer (see rtsp_relay) */
     int authed=0, cdone=0;   /* cdone: client half-closed its write side; keep relaying backend->client */
@@ -1768,7 +1968,12 @@ static void rtsp_proxy_conn(int cfd){
         if(poll(pf,2,-1)<0){ if(errno==EINTR) continue; break; }
         if(pf[0].revents & (POLLIN|POLLHUP|POLLERR)){
             if(R.n>=RTSP_RELAY_CAP){ if(rtsp_out(&R,R.b,R.n)) break; R.n=0; }  /* unparsable: pass raw */
-            int n=read(bfd,R.b+R.n,RTSP_RELAY_CAP-R.n); if(n<=0) break; R.n+=n;
+            int n=read(bfd,R.b+R.n,RTSP_RELAY_CAP-R.n);
+            if(n<=0){
+                if(R.talk<0||R.vsetup||cdone) break;
+                close(bfd); bfd=-1; continue;          /* only talks: the vendor server is not needed */
+            }
+            R.n+=n;
             if(rtsp_relay_flush(&R,cfd)<0) break;
         }
         if(pf[1].revents & POLLOUT){ if(rtsp_out_pump(&R,cfd)<0) break; }
@@ -1776,8 +1981,13 @@ static void rtsp_proxy_conn(int cfd){
         if(!cdone && (pf[1].revents & (POLLIN|POLLHUP|POLLERR))){
             int n=read(cfd,buf,sizeof(buf));
             if(n<0 && (errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR)) continue;
-            if(n<=0){ cdone=1; shutdown(bfd,SHUT_WR); continue; }   /* client done sending; drain backend */
-            if(authed){ if(rtsp_write_all(bfd,buf,n)<0) break; continue; }
+            if(n<=0){ cdone=1; bt_stop(R.id); if(bfd<0) break; shutdown(bfd,SHUT_WR); continue; }   /* client done sending; drain backend */
+            if(authed){
+                if(R.cn+n>RTSP_CLIENT_CAP) break;
+                memcpy(R.c+R.cn,buf,n); R.cn+=n;
+                if(rtsp_client_flush(&R,bfd)<0 || rtsp_out_pump(&R,cfd)<0) break;
+                continue;
+            }
             if(accn+n > (int)sizeof(acc)-1) break;                 /* oversized pre-auth -> drop */
             memcpy(acc+accn,buf,n); accn+=n; acc[accn]=0;
             for(;;){
@@ -1787,7 +1997,8 @@ static void rtsp_proxy_conn(int cfd){
                 if(rtsp_req_authed(req)){
                     authed=1; log_hook("RTSP: client authenticated");
                     if(!R.q) R.q=qview_get();
-                    if(rtsp_write_all(bfd,acc,accn)<0){ authed=-1; }
+                    memcpy(R.c,acc,accn); R.cn=accn;
+                    if(rtsp_client_flush(&R,bfd)<0 || rtsp_out_pump(&R,cfd)<0){ authed=-1; }
                     accn=0; break;
                 } else if(strncmp(req,"OPTIONS",7)==0 || strncmp(req,"TEARDOWN",8)==0){
                     if(rtsp_write_all(bfd,acc,rlen)<0){ accn=0; break; }
@@ -1803,9 +2014,10 @@ static void rtsp_proxy_conn(int cfd){
             if(authed<0) break;
         }
     }
+    bt_stop(R.id);
     if(R.q) R.q->used=0;
-    free(R.b); free(R.o);
-    close(bfd);
+    free(R.b); free(R.o); free(R.c);
+    if(bfd>=0) close(bfd);
 }
 static void *rtsp_conn_thread(void*p){ int cfd=(int)(intptr_t)p; rtsp_proxy_conn(cfd); close(cfd); return NULL; }
 
@@ -1874,11 +2086,9 @@ void init_snap_hook(void) {
         pthread_attr_setstacksize(&a8, 512 * 1024);
         pthread_create(&tid8, &a8, image_apply_worker, NULL);
         pthread_detach(tid8); pthread_attr_destroy(&a8);
-#ifdef TALK_AUDIO
         pthread_t tid9;
         pthread_create(&tid9, NULL, talk_thread, NULL);
         pthread_detach(tid9);
-#endif
         pthread_t tidq;
         if (pthread_create(&tidq, NULL, quality_worker, NULL) == 0) pthread_detach(tidq);
         if (g_rtsp_auth_on) {

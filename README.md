@@ -22,7 +22,9 @@ installation.
 - **Picture quality:** in Auto (default) the camera measures whether viewers get the picture late and adjusts the
   detail to what its WiFi can carry. Smooth, Balanced and Detailed are fixed. Changes do not interrupt the stream
 - **Motion detection** with recording to the SD card, oldest clips are deleted when the card is full
-- **Two-way audio** from the WebUI, automatic IR night mode
+- **Two-way audio** from the WebUI and over RTSP as a standard ONVIF backchannel (G.711 u-law), which go2rtc finds by
+  itself. One person can talk at a time, the others keep the picture
+- Automatic IR night mode
 - **ONVIF** (discovery, stream and snapshot address), **mDNS** `<hostname>.local`
 - **Home Assistant** over MQTT: the camera adds itself with motion, recording, night vision, status light, chime,
   restart, WiFi signal, free space on the SD card and why it last restarted
@@ -69,6 +71,7 @@ Use the camera only in a network you trust and never forward its ports to the in
 - The live picture in the browser needs **no password**: `/mjpeg`, `/live.mjpg` and `/snapshot.jpg` are open to
   everyone in the network. So is ONVIF discovery. RTSP, settings, recordings, talking and the shell need the password.
   To open RTSP again without a password, write `0` into `/etc/config/rtsp_auth` and restart the camera.
+  Talking over RTSP does not work then.
 - Everything is unencrypted HTTP.
 
 ## Build it yourself

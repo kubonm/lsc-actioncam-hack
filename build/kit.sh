@@ -30,7 +30,7 @@ cc usr/local/mtd_update  mtd_update.c    -O2 -static -no-pie
 cc uapply                uapply.c        -Os -static -no-pie
 for h in "$ROOT"/build/addresses/*.h; do
 	v=$(basename "$h" .h); mkdir -p "$K/inc"; cp "$h" "$K/inc/anyka_addr.h"
-	cc "hook/$v.so" snap_hook.c -I"$K/inc" -shared -fPIC -O2 -DTALK_AUDIO -lpthread
+	cc "hook/$v.so" snap_hook.c -I"$K/inc" -shared -fPIC -O2 -lpthread
 	# musl renames time(), stat() and others to *_time64. uClibc has no such symbols and the first
 	# call would silently kill a thread of the camera application.
 	"${CROSS}readelf" -W --dyn-syms "$K/hook/$v.so" | grep -E 'UND +[^ ]*time64' && die "snap_hook.c uses a function that does not exist on the camera"
